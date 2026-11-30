@@ -53,6 +53,7 @@
     adminSection: 'promocodes',
     loading: true,
     dbError: '',
+    unread: 0,
   };
 
   /* ============================================================
@@ -786,6 +787,7 @@
     box.insertAdjacentHTML('beforeend', messageEl(m));
     icons();
     scrollChat();
+    markChatRead();
     const counter = $('#chat-count');
     if (counter) counter.textContent = state.messages.length;
   }
@@ -830,6 +832,7 @@
         state.messages.push(m);
         if (state.messages.length > 200) state.messages.shift();
         if (state.tab === 'chat') appendMessage(m);
+        else refreshUnread();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'punishments' }, async () => {
         await reload('punishments');
@@ -961,7 +964,11 @@
     icons();
 
     if (state.tab === 'home' && !ban) renderCountdown();
-    if (state.tab === 'chat' && !ban) scrollChat();
+    if (state.tab === 'chat' && !ban) {
+      scrollChat();
+      markChatRead();
+    }
+    updateUnreadBadge();
     updateOnline();
   }
 
@@ -983,7 +990,10 @@
     if (!VIEWS[tab]) return;
     state.tab = tab;
     if (sub) state.clanTab = sub;
+    persistUi();
     render();
+    if (tab === 'chat') markChatRead();
+    else refreshUnread();
   }
 
   function updateOnline() {
@@ -1791,6 +1801,9 @@
       const sub = e.target.closest('#clan-seg [data-sub]');
       if (sub) {
         state.clanTab = sub.dataset.sub;
+        persistUi();
+        if (state.tab === 'chat') markChatRead();
+        else refreshUnread();
         render();
         return;
       }
@@ -1825,13 +1838,146 @@
   }
 
   /* ============================================================
+   * 14.1 Память вкладок/прокрутки и непрочитанные сообщения
+   * ============================================================ */
+  const UI_TAB_KEY = 'nl_tab';
+  const UI_CLAN_KEY = 'nl_clan_tab';
+  const READ_KEY = 'nl_last_read_msg_time';
+  let scrollSaveTimer = null;
+
+  function uiScrollKey() {
+    return `nl_scroll_${state.tab}_${state.clanTab}`;
+  }
+
+  function readStore(key) {
+    try {
+      return sessionStorage.getItem(key);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeStore(key, value) {
+    try {
+      sessionStorage.setItem(key, String(value));
+    } catch (e) {
+      /* приватный режим — просто не запоминаем */
+    }
+  }
+
+  function persistUi() {
+    writeStore(UI_TAB_KEY, state.tab);
+    writeStore(UI_CLAN_KEY, state.clanTab);
+  }
+
+  function persistScroll() {
+    writeStore(uiScrollKey(), Math.round(window.scrollY || 0));
+  }
+
+  function trackScroll() {
+    window.addEventListener(
+      'scroll',
+      () => {
+        clearTimeout(scrollSaveTimer);
+        scrollSaveTimer = setTimeout(persistScroll, 180);
+      },
+      { passive: true }
+    );
+  }
+
+  function restoreUi() {
+    const tab = readStore(UI_TAB_KEY);
+    const clanTab = readStore(UI_CLAN_KEY);
+    if (tab && VIEWS[tab]) state.tab = tab;
+    if (clanTab) state.clanTab = clanTab;
+  }
+
+  function restoreScroll() {
+    if (state.tab === 'chat') {
+      scrollChat();
+      return;
+    }
+    const saved = Number(readStore(uiScrollKey()));
+    if (!Number.isFinite(saved) || saved <= 0) return;
+    window.scrollTo({ top: saved, behavior: 'auto' });
+    // Лейаут после рендера может «дорасти» — добиваем позицию вторым проходом.
+    setTimeout(() => {
+      if (Math.abs((window.scrollY || 0) - saved) > 4) window.scrollTo({ top: saved, behavior: 'auto' });
+    }, 220);
+  }
+
+  function readStamp() {
+    try {
+      return localStorage.getItem(READ_KEY) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function markChatRead() {
+    const newest = (state.messages || []).reduce((acc, m) => {
+      const t = new Date(m.created_at || 0).getTime();
+      return t > acc ? t : acc;
+    }, 0);
+    try {
+      localStorage.setItem(READ_KEY, String(newest || Date.now()));
+    } catch (e) {
+      /* localStorage недоступен */
+    }
+    state.unread = 0;
+    updateUnreadBadge();
+  }
+
+  // Метка хранится как epoch-ms, но понимаем и ISO-строку из старых версий.
+  function readStampMs() {
+    const raw = readStamp();
+    if (!raw) return 0;
+    const asNumber = Number(raw);
+    if (Number.isFinite(asNumber) && asNumber > 0) return asNumber;
+    return Date.parse(raw) || 0;
+  }
+
+  function isUnread(m) {
+    if (!m) return false;
+    if (state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase()) return false;
+    return new Date(m.created_at || 0).getTime() > readStampMs();
+  }
+
+  function refreshUnread() {
+    if (state.tab === 'chat') {
+      markChatRead();
+      return;
+    }
+    // Первый запуск: фиксируем текущую ленту как прочитанную без бейджа.
+    if (!readStamp()) {
+      markChatRead();
+      return;
+    }
+    state.unread = (state.messages || []).filter(isUnread).length;
+    updateUnreadBadge();
+  }
+
+  function updateUnreadBadge() {
+    const el = $('#chat-badge');
+    if (!el) return;
+    const n = state.unread || 0;
+    el.textContent = n > 9 ? '9+' : String(n);
+    el.classList.toggle('hidden', n === 0);
+    el.hidden = n === 0;
+  }
+
+  /* ============================================================
    * 15. Старт
    * ============================================================ */
   async function startPortal() {
+    restoreUi();
     await loadAll();
     render();
+    restoreScroll();
     startTicker();
     subscribeChat();
+    refreshUnread();
+    persistUi();
   }
 
   function showGate() {
@@ -1949,6 +2095,7 @@
     updateRoleBadge();
 
     bindGlobal();
+    trackScroll();
     icons();
 
     $('#gate-form')?.addEventListener('submit', signIn);
