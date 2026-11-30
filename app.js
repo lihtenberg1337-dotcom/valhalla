@@ -173,77 +173,21 @@
   });
 
   /* ============================================================
-   * 3. Демо-данные (работают, пока не заданы ключи Supabase)
-   * ============================================================ */
-  function demoData() {
-    const now = Date.now();
-    const inHours = (h) => new Date(now + h * 3600e3).toISOString();
-    return {
-      members: [
-        { id: 'd1', nick: 'Vortex', role: 'Глава' },
-        { id: 'd2', nick: 'Kira', role: 'Офицер' },
-        { id: 'd3', nick: 'Ragnar', role: 'Офицер' },
-        { id: 'd4', nick: 'Nyx', role: 'Участник' },
-        { id: 'd5', nick: 'Ghost', role: 'Участник' },
-        { id: 'd6', nick: 'Lumen', role: 'Участник' },
-        { id: 'd7', nick: 'Sable', role: 'Участник' },
-        { id: 'd8', nick: 'Orion', role: 'Участник' },
-      ],
-      cw_roster: [
-        { id: 'c1', member_nick: 'Vortex', group_type: 'main', position: 1, task: 'Левый фланг, инициация' },
-        { id: 'c2', member_nick: 'Kira', group_type: 'main', position: 2, task: 'Поддержка / хилы' },
-        { id: 'c3', member_nick: 'Ragnar', group_type: 'main', position: 3, task: 'Танк, держит центр' },
-        { id: 'c4', member_nick: 'Nyx', group_type: 'main', position: 4, task: 'Правый фланг, урон' },
-        { id: 'c5', member_nick: 'Ghost', group_type: 'reserve', position: 1, task: 'Замена танка' },
-        { id: 'c6', member_nick: 'Lumen', group_type: 'reserve', position: 2, task: 'Замена ДД' },
-        { id: 'c7', member_nick: 'Sable', group_type: 'reserve', position: 3, task: 'Резерв' },
-      ],
-      promocodes: [
-        { id: 'p1', code: 'NOVA2026', reward: '1 500 алмазов + 10 билетов', status: 'active', expires_at: inHours(72) },
-        { id: 'p2', code: 'LEGIONGOLD', reward: 'Сундук легенды ×2', status: 'active', expires_at: inHours(30) },
-        { id: 'p3', code: 'WEEKENDX2', reward: 'x2 опыт на 24 часа', status: 'expired', expires_at: inHours(-10) },
-      ],
-      events: [
-        { id: 'e1', title: 'Клановые войны vs PHANTOM', description: 'Сбор за 20 минут до старта в чате. Основа по расписанию клановых войн.', starts_at: inHours(5.5), location: 'Арена кланов' },
-        { id: 'e2', title: 'Мировой босс', description: 'Общий заход в 20:00, не забываем баффы.', starts_at: inHours(28), location: 'Пустошь' },
-        { id: 'e3', title: 'Клановая тренировка', description: 'Разбор тактики и спарринги внутри клана.', starts_at: inHours(52), location: 'Тренировочный зал' },
-      ],
-      guides: [
-        { id: 'g1', title: 'Как быстро поднять боевую мощь', category: 'Прокачка', content: '1. Каждый день закрывайте ежедневки — это ~40% прироста.\n2. Приоритет снаряжения: оружие → аксессуары → броня.\n3. Не тратьте ресурсы на редкие скины до 50 уровня.\n4. Вступайте в клановые данжи минимум 3 раза в день.' },
-        { id: 'g2', title: 'Тактика на клановых войнах: 5х5', category: 'Клановые войны', content: 'Основа держит центр, фланги заходят после первой инициации.\nХил не выходит вперёд — держит дистанцию 6 клеток.\nРезерв входит на 40 секунде, если основа потеряла одного игрока.' },
-        { id: 'g3', title: 'Где фармить золото без доната', category: 'Экономика', content: 'Ежедневный босс, арена 5 побед, клановый сундук по средам.\nПродавайте лишние материалы на рынке в часы пик (19:00–22:00).' },
-        { id: 'g4', title: 'Настройка уведомлений', category: 'Интерфейс', content: 'Включите push-уведомления о клановых войнах в настройках игры.\nОтключите лишние анимации — экономит батарею в длинных сессиях.' },
-      ],
-      rules: [
-        { id: 'r1', section: 'Общее', title: 'Активность', content: 'Онлайн минимум 3 дня в неделю. Отсутствие дольше 5 дней — предупредить офицера.', order_index: 1 },
-        { id: 'r2', section: 'Общее', title: 'Уважение', content: 'Без токсичности, оскорблений и политики в общем чате.', order_index: 2 },
-        { id: 'r3', section: 'Клановые войны', title: 'Явка', content: 'Запись на клановые войны закрывается за 3 часа до старта. Не записался — не в основе.', order_index: 3 },
-        { id: 'r4', section: 'Клановые войны', title: 'Дисциплина', content: 'Выполняем задачу линии. Смена роли — только через офицера.', order_index: 4 },
-        { id: 'r5', section: 'Ресурсы', title: 'Взносы', content: 'Минимум 30 000 очков клана в неделю. Неделя без взноса — предупреждение.', order_index: 5 },
-      ],
-      messages: [],
-      punishments: [],
-    };
-  }
-
-  /* ============================================================
-   * 4. Загрузка данных
+   * 3. Загрузка данных
    * ============================================================ */
   async function loadAll() {
     state.loading = true;
     state.dbError = '';
     if (DEMO) {
-      const d = demoData();
-      Object.assign(state, {
-        members: d.members,
-        cw: d.cw_roster,
-        promos: d.promocodes,
-        events: d.events,
-        guides: d.guides,
-        rules: d.rules,
-        messages: d.messages,
-        punishments: d.punishments,
-      });
+      // Ключей Supabase нет — портал пуст, никаких локальных заготовок.
+      state.members = [];
+      state.cw = [];
+      state.promos = [];
+      state.events = [];
+      state.guides = [];
+      state.rules = [];
+      state.messages = [];
+      state.punishments = [];
       state.loading = false;
       return;
     }
@@ -310,7 +254,7 @@
       <div class="flex items-start gap-2.5 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5">
         <i data-lucide="plug-zap" class="mt-0.5 h-4 w-4 shrink-0 text-amber-300"></i>
         <p class="text-[11.5px] leading-relaxed text-amber-100/80">
-          Демо-режим: показаны тестовые данные. Впишите <b class="text-amber-200">SUPABASE_URL</b> и
+          Supabase не подключён: данные не загружены. Впишите <b class="text-amber-200">SUPABASE_URL</b> и
           <b class="text-amber-200">SUPABASE_ANON_KEY</b> в <code class="text-amber-200">config.js</code> и выполните <code class="text-amber-200">schema.sql</code>.
         </p>
       </div>`;
