@@ -1864,6 +1864,7 @@
     if ($('#app')) $('#app').hidden = true;
     if (!gate) return;
     gate.hidden = false;
+    gate.style.display = '';
     const nick = $('#gate-nick');
     if (nick && !nick.value) nick.value = state.nick || '';
     const gid = $('#gate-id');
@@ -1871,8 +1872,26 @@
     icons();
   }
 
+  let signingIn = false;
+
+  // Снимаем экран входа и показываем портал (и атрибутом, и инлайновым стилем)
+  function unlockPortal() {
+    const gate = $('#gate');
+    if (gate) {
+      gate.hidden = true;
+      gate.style.display = 'none';
+    }
+    const app = $('#app');
+    if (app) {
+      app.hidden = false;
+      app.style.display = '';
+    }
+  }
+
   async function signIn(e) {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (signingIn) return;
+
     const err = $('#gate-error');
     const fail = (msg) => {
       if (!err) return;
@@ -1891,10 +1910,15 @@
     if (pass !== expected) return fail('Неверный клановый пароль');
 
     const btn = $('#gate-submit');
+    signingIn = true;
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Проверяем…';
     }
+
+    // Пароль верный: дальше любая ошибка базы не должна запирать вход.
+    state.nick = state.nick || nick;
+    state.gameId = state.gameId || gameId;
 
     try {
       if (!DEMO) {
@@ -1925,23 +1949,32 @@
         state.nick = nick;
         state.gameId = gameId;
       }
+    } catch (error) {
+      console.error('[sign in] members', error);
+      const msg = String(error?.message || error || 'неизвестная ошибка');
+      fail(`Вход выполнен, но состав не синхронизирован: ${msg}`);
+      toast(`Состав не синхронизирован: ${msg}`, 'error', 4000);
+    }
 
+    try {
       localStorage.setItem('nl_nick', state.nick);
       if (state.gameId) localStorage.setItem('nl_game_id', state.gameId);
       localStorage.setItem('nl_access', '1');
       state.authed = true;
 
-      if ($('#gate')) $('#gate').hidden = true;
-      if ($('#app')) $('#app').hidden = false;
+      unlockPortal();
       if ($('#nick-label')) $('#nick-label').textContent = state.nick;
       if ($('#gate-pass')) $('#gate-pass').value = '';
       closeModal();
       toast(`Добро пожаловать, ${state.nick}`, 'success');
       await startPortal();
     } catch (error) {
-      console.error('[sign in]', error);
-      fail('Не удалось проверить состав. Попробуйте ещё раз.');
+      console.error('[sign in] portal', error);
+      const msg = String(error?.message || error || 'неизвестная ошибка');
+      fail(`Портал открыт, но данные не загрузились: ${msg}`);
+      unlockPortal();
     } finally {
+      signingIn = false;
       if (btn) {
         btn.disabled = false;
         btn.textContent = 'Войти в портал';
@@ -1959,15 +1992,24 @@
     icons();
 
     $('#gate-form')?.addEventListener('submit', signIn);
+    $('#gate-submit')?.addEventListener('click', (e) => {
+      // Если нативная отправка формы не сработала — обрабатываем клик сами.
+      if (e.defaultPrevented) return;
+      signIn(e);
+    });
 
     if (!state.authed) {
       showGate();
       return;
     }
 
-    if ($('#gate')) $('#gate').hidden = true;
-    if ($('#app')) $('#app').hidden = false;
-    await startPortal();
+    unlockPortal();
+    try {
+      await startPortal();
+    } catch (error) {
+      console.error('[init] portal', error);
+      toast('Не удалось загрузить данные портала', 'error');
+    }
   }
 
   if (document.readyState === 'loading') {
