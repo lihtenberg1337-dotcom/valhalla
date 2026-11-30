@@ -1,5 +1,5 @@
 /* =====================================================================
-   NOVA LEGION — portal styles
+   Valhalla — portal styles
    Tailwind handles layout; this file holds the custom components,
    animations and safe-area handling.
    ===================================================================== */
@@ -755,6 +755,47 @@ body::before {
 }
 .shake {
   animation: shake 0.4s ease both;
+}
+
+/* ---------- Gate (вход по клановому паролю) ---------- */
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  background:
+    radial-gradient(560px 320px at 50% 0%, rgba(99, 102, 241, 0.22), transparent 70%),
+    radial-gradient(420px 280px at 100% 100%, rgba(139, 92, 246, 0.14), transparent 70%),
+    #090d16;
+}
+.gate[hidden] {
+  display: none;
+}
+.gate-card {
+  width: 100%;
+  max-width: 24rem;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 1.5rem;
+  background: linear-gradient(165deg, rgba(30, 41, 59, 0.6), rgba(15, 23, 42, 0.95));
+  padding: 1.5rem;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+  animation: pageIn 0.3s ease both;
+}
+.gate-error {
+  padding: 8px 10px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 0.7rem;
+  background: rgba(244, 63, 94, 0.12);
+  color: #fecdd3;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.gate-error[hidden] {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

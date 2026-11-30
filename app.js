@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  NOVA LEGION — app.js
+ *  Valhalla — app.js
  *  Vanilla JS портал клана: 4 вкладки, realtime-чат,
  *  админ-панель по паролю из config.js.
  * ============================================================
@@ -34,6 +34,10 @@
     search: '',
     guideCat: 'all',
     nick: (localStorage.getItem('nl_nick') || '').trim(),
+    gameId: localStorage.getItem('nl_game_id') || '',
+    authed:
+      localStorage.getItem('nl_access') === '1' &&
+      !!(localStorage.getItem('nl_nick') || '').trim(),
     role: localStorage.getItem('nl_role') || '',
     messages: [],
     punishments: [],
@@ -201,28 +205,24 @@
         { id: 'p3', code: 'WEEKENDX2', reward: 'x2 опыт на 24 часа', status: 'expired', expires_at: inHours(-10) },
       ],
       events: [
-        { id: 'e1', title: 'Кланвар vs PHANTOM', description: 'Сбор за 20 минут до старта в чате. Основа по расписанию КВ.', starts_at: inHours(5.5), location: 'Арена кланов' },
+        { id: 'e1', title: 'Клановые войны vs PHANTOM', description: 'Сбор за 20 минут до старта в чате. Основа по расписанию клановых войн.', starts_at: inHours(5.5), location: 'Арена кланов' },
         { id: 'e2', title: 'Мировой босс', description: 'Общий заход в 20:00, не забываем баффы.', starts_at: inHours(28), location: 'Пустошь' },
         { id: 'e3', title: 'Клановая тренировка', description: 'Разбор тактики и спарринги внутри клана.', starts_at: inHours(52), location: 'Тренировочный зал' },
       ],
       guides: [
         { id: 'g1', title: 'Как быстро поднять боевую мощь', category: 'Прокачка', content: '1. Каждый день закрывайте ежедневки — это ~40% прироста.\n2. Приоритет снаряжения: оружие → аксессуары → броня.\n3. Не тратьте ресурсы на редкие скины до 50 уровня.\n4. Вступайте в клановые данжи минимум 3 раза в день.' },
-        { id: 'g2', title: 'Тактика на кланвар: 5х5', category: 'Кланвар', content: 'Основа держит центр, фланги заходят после первой инициации.\nХил не выходит вперёд — держит дистанцию 6 клеток.\nРезерв входит на 40 секунде, если основа потеряла одного игрока.' },
+        { id: 'g2', title: 'Тактика на клановых войнах: 5х5', category: 'Клановые войны', content: 'Основа держит центр, фланги заходят после первой инициации.\nХил не выходит вперёд — держит дистанцию 6 клеток.\nРезерв входит на 40 секунде, если основа потеряла одного игрока.' },
         { id: 'g3', title: 'Где фармить золото без доната', category: 'Экономика', content: 'Ежедневный босс, арена 5 побед, клановый сундук по средам.\nПродавайте лишние материалы на рынке в часы пик (19:00–22:00).' },
-        { id: 'g4', title: 'Настройка уведомлений', category: 'Интерфейс', content: 'Включите push-уведомления о кланварах в настройках игры.\nОтключите лишние анимации — экономит батарею в длинных сессиях.' },
+        { id: 'g4', title: 'Настройка уведомлений', category: 'Интерфейс', content: 'Включите push-уведомления о клановых войнах в настройках игры.\nОтключите лишние анимации — экономит батарею в длинных сессиях.' },
       ],
       rules: [
         { id: 'r1', section: 'Общее', title: 'Активность', content: 'Онлайн минимум 3 дня в неделю. Отсутствие дольше 5 дней — предупредить офицера.', order_index: 1 },
         { id: 'r2', section: 'Общее', title: 'Уважение', content: 'Без токсичности, оскорблений и политики в общем чате.', order_index: 2 },
-        { id: 'r3', section: 'Кланвары', title: 'Явка', content: 'Запись на КВ закрывается за 3 часа до старта. Не записался — не в основе.', order_index: 3 },
-        { id: 'r4', section: 'Кланвары', title: 'Дисциплина', content: 'Выполняем задачу линии. Смена роли — только через офицера.', order_index: 4 },
+        { id: 'r3', section: 'Клановые войны', title: 'Явка', content: 'Запись на клановые войны закрывается за 3 часа до старта. Не записался — не в основе.', order_index: 3 },
+        { id: 'r4', section: 'Клановые войны', title: 'Дисциплина', content: 'Выполняем задачу линии. Смена роли — только через офицера.', order_index: 4 },
         { id: 'r5', section: 'Ресурсы', title: 'Взносы', content: 'Минимум 30 000 очков клана в неделю. Неделя без взноса — предупреждение.', order_index: 5 },
       ],
-      messages: [
-        { id: 'm1', nick: 'Vortex', text: 'Всем привет! КВ в 20:30, сбор в 20:10.', source: 'web', created_at: new Date(now - 42 * 60e3).toISOString() },
-        { id: 'm2', nick: 'Kira', text: 'Буду, беру хила.', source: 'web', created_at: new Date(now - 39 * 60e3).toISOString() },
-        { id: 'm3', nick: 'Ragnar', text: 'Танк на месте, проверьте баффы до старта.', source: 'web', created_at: new Date(now - 26 * 60e3).toISOString() },
-      ],
+      messages: [],
       punishments: [],
     };
   }
@@ -376,10 +376,15 @@
   }
 
   function applyPortalHeader() {
-    const name = localStorage.getItem('nl_clan_name') || CFG.CLAN_NAME || 'NOVA LEGION';
+    const name = localStorage.getItem('nl_clan_name') || CFG.CLAN_NAME || 'Valhalla';
     const status = localStorage.getItem('nl_status') || '';
     if ($('#clan-name')) $('#clan-name').textContent = name;
-    if ($('#clan-tag')) $('#clan-tag').textContent = status || CFG.CLAN_TAG || '#NVL';
+    if ($('#brand-mark')) {
+      const mark = name.replace(/[^A-Za-zА-Яа-я0-9]/g, '').slice(0, 3).toUpperCase();
+      $('#brand-mark').textContent = mark || 'VAL';
+    }
+    if ($('#gate-name')) $('#gate-name').textContent = name;
+    if ($('#clan-tag')) $('#clan-tag').textContent = status || CFG.CLAN_TAG || '#VLH';
     document.title = `${name} — портал клана`;
   }
 
@@ -578,7 +583,7 @@
                 <i data-lucide="swords" class="h-4 w-4"></i>
               </span>
               <span>
-                <span class="block text-[12.5px] font-semibold text-slate-100">Состав на КВ</span>
+                <span class="block text-[12.5px] font-semibold text-slate-100">Клановые войны</span>
                 <span class="mt-0.5 block text-[10.5px] text-slate-400">основа и замена</span>
               </span>
             </button>
@@ -712,7 +717,7 @@
   function renderClan() {
     const tabs = [
       ['members', 'Состав'],
-      ['cw', 'Состав на КВ'],
+      ['cw', 'Клановые войны'],
       ['rules', 'Правила'],
     ];
     let body = '';
@@ -1106,7 +1111,7 @@
   const ADMIN_SECTIONS = [
     ['promocodes', 'Промокоды'],
     ['events', 'Ивенты'],
-    ['cw_roster', 'КВ'],
+    ['cw_roster', 'Клановые войны'],
     ['punishments', 'Наказания'],
     ['members', 'Состав'],
     ['guides', 'Гайды'],
@@ -1131,7 +1136,6 @@
   function adminRows(section) {
     const settings = {
       promocodes: { key: 'promos', main: (p) => p.code, sub: (p) => p.reward, table: 'promocodes' },
-      members: { key: 'members', main: (m) => m.nick, sub: (m) => `${m.role || '—'} · ID ${m.game_id || '—'}`, table: 'members' },
       cw_roster: {
         key: 'cw',
         main: (r) => r.member_nick,
@@ -1184,17 +1188,6 @@
           <label class="fld"><span>Истекает</span><input name="expires_at" type="datetime-local" class="inp" /></label>`,
         submit: 'Добавить промокод',
       },
-      members: {
-        fields: `
-          <label class="fld"><span>Ник</span><input name="nick" class="inp" required maxlength="24" /></label>
-          <label class="fld"><span>Игровой ID</span><input name="game_id" class="inp" required maxlength="20" /></label>
-          <label class="fld"><span>Звание</span>
-            <select name="role" class="inp"><option>Участник</option><option>Офицер</option><option>Глава</option></select>
-          </label>
-          <label class="fld"><span>Боевая мощь</span><input name="power" type="number" min="0" class="inp" placeholder="850000" /></label>
-          <label class="fld col-span-2"><span>Уровень</span><input name="level" type="number" min="1" max="999" class="inp" placeholder="50" /></label>`,
-        submit: 'Добавить игрока',
-      },
       cw_roster: {
         fields: `
           <label class="fld"><span>Ник</span><input name="member_nick" class="inp" required maxlength="24" /></label>
@@ -1204,7 +1197,7 @@
           </label>
           <label class="fld"><span>Позиция</span><input name="position" type="number" min="1" class="inp" placeholder="1" /></label>
           <label class="fld col-span-2"><span>Задача / линия</span><input name="task" class="inp" maxlength="120" placeholder="Левый фланг, инициация" /></label>`,
-        submit: 'Добавить в состав КВ',
+        submit: 'Добавить в клановые войны',
       },
       events: {
         fields: `
@@ -1217,7 +1210,7 @@
       guides: {
         fields: `
           <label class="fld col-span-2"><span>Заголовок</span><input name="title" class="inp" required maxlength="100" /></label>
-          <label class="fld col-span-2"><span>Категория</span><input name="category" class="inp" maxlength="40" placeholder="Кланвар" /></label>
+          <label class="fld col-span-2"><span>Категория</span><input name="category" class="inp" maxlength="40" placeholder="Клановые войны" /></label>
           <label class="fld col-span-2"><span>Текст гайда</span><textarea name="content" class="inp" rows="5" required></textarea></label>`,
         submit: 'Добавить гайд',
       },
@@ -1299,6 +1292,62 @@
       </div>`;
   }
 
+  const MEMBER_ROLES = ['Глава', 'Офицер', 'Участник'];
+
+  function membersAdminBody() {
+    const rows = (state.members || []).slice().sort((a, b) => nums(b.power) - nums(a.power));
+    return `
+      <p class="mt-3 text-[11px] leading-relaxed text-slate-500">
+        Состав пополняется автоматически: игрок входит по клановому паролю и его ник добавляется в список.
+        Здесь можно сменить звание или удалить игрока.
+      </p>
+      <div class="mt-3 space-y-1.5">
+        ${
+          rows.length
+            ? rows
+                .map(
+                  (m) => `
+          <div class="admin-row">
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[12px] font-semibold text-slate-100">${esc(m.nick)}</p>
+              <p class="truncate text-[10.5px] text-slate-500">ID ${esc(m.game_id || '—')}</p>
+            </div>
+            <select class="inp" style="max-width:7.5rem;padding:6px 8px;font-size:12px"
+                    data-member-role="${esc(String(m.id ?? ''))}" aria-label="Звание ${esc(m.nick)}">
+              ${MEMBER_ROLES.map((r) => `<option ${r === m.role ? 'selected' : ''}>${r}</option>`).join('')}
+            </select>
+            <button class="icon-btn danger" type="button" title="Удалить игрока"
+                    data-del-table="members" data-del-id="${esc(String(m.id ?? ''))}" data-del-label="${esc(m.nick)}">
+              <i data-lucide="trash-2"></i>
+            </button>
+          </div>`
+                )
+                .join('')
+            : emptyState('Состав пока пуст', 'users')
+        }
+      </div>`;
+  }
+
+  async function changeMemberRole(id, role) {
+    if (!id || !MEMBER_ROLES.includes(role)) return;
+    if (DEMO) {
+      const m = (state.members || []).find((x) => String(x.id) === String(id));
+      if (m) m.role = role;
+      toast('Звание обновлено', 'success');
+      return;
+    }
+    const { error } = await sb.from('members').update({ role }).eq('id', id);
+    if (error) {
+      console.error('[member role]', error);
+      toast('Не удалось изменить звание', 'error');
+      return;
+    }
+    await reload('members');
+    toast('Звание обновлено', 'success');
+    onDataChanged();
+    renderAdminBody($('#admin-body'));
+  }
+
   function chatAdminBody() {
     const list = (state.messages || []).slice(-40).reverse();
     return `
@@ -1331,7 +1380,7 @@
   }
 
   function devAdminBody() {
-    const portalName = localStorage.getItem('nl_clan_name') || CFG.CLAN_NAME || 'NOVA LEGION';
+    const portalName = localStorage.getItem('nl_clan_name') || CFG.CLAN_NAME || 'Valhalla';
     const status = localStorage.getItem('nl_status') || '';
     const log = (state.punishments || [])
       .slice()
@@ -1342,8 +1391,7 @@
         <label class="fld col-span-2"><span>Статус в шапке</span><input name="status" class="inp" maxlength="40" placeholder="набор открыт" value="${esc(status)}" /></label>
         <button class="btn-primary col-span-2" type="submit">Сохранить</button>
       </form>
-      <div class="mt-3 grid grid-cols-2 gap-2">
-        <button class="admin-chip" type="button" data-chat-demo>Демо-сообщения</button>
+      <div class="mt-3">
         <button class="admin-chip" type="button" data-chat-clear>Очистить чат</button>
       </div>
       <div class="mt-4">
@@ -1368,6 +1416,7 @@
 
     let body = '';
     if (state.adminSection === 'punishments') body = punishmentsAdminBody();
+    else if (state.adminSection === 'members') body = membersAdminBody();
     else if (state.adminSection === 'chat') body = chatAdminBody();
     else if (state.adminSection === 'dev') body = devAdminBody();
     else body = `${adminRows(state.adminSection)}${adminForm(state.adminSection)}`;
@@ -1514,12 +1563,15 @@
       })
     );
 
+    $$('[data-member-role]', body).forEach((sel) =>
+      sel.addEventListener('change', () => changeMemberRole(sel.dataset.memberRole, sel.value))
+    );
+
     $('[data-chat-refresh]', body)?.addEventListener('click', async () => {
       await refreshMessages();
       renderAdminBody(body);
     });
     $('[data-chat-clear]', body)?.addEventListener('click', clearChat);
-    $('[data-chat-demo]', body)?.addEventListener('click', seedDemoMessages);
     $('[data-role-exit]', body)?.addEventListener('click', exitRole);
 
     const devForm = $('#dev-portal-form', body);
@@ -1606,31 +1658,6 @@
       state.messages = [];
     }
     toast('Чат очищен', 'success');
-    renderAdminBody($('#admin-body'));
-    if (state.tab === 'chat') render();
-  }
-
-  async function seedDemoMessages() {
-    if (!can('dev')) return;
-    const rows = [
-      { nick: 'Vortex', text: 'Всем привет! КВ в 20:30, сбор в 20:10.', source: 'web' },
-      { nick: 'Kira', text: 'Буду, беру хила.', source: 'web' },
-      { nick: 'Ragnar', text: 'Танк на месте, проверьте баффы до старта.', source: 'web' },
-    ];
-    if (DEMO) {
-      rows.forEach((r, i) =>
-        state.messages.push({ id: `local-${Date.now()}-${i}`, ...r, created_at: new Date().toISOString() })
-      );
-    } else {
-      const { error } = await sb.from('messages').insert(rows);
-      if (error) {
-        console.error('[chat demo]', error);
-        toast('Не удалось добавить сообщения', 'error');
-        return;
-      }
-      await refreshMessages();
-    }
-    toast('Демо-сообщения добавлены', 'success');
     renderAdminBody($('#admin-body'));
     if (state.tab === 'chat') render();
   }
@@ -1825,18 +1852,122 @@
   /* ============================================================
    * 15. Старт
    * ============================================================ */
+  async function startPortal() {
+    await loadAll();
+    render();
+    startTicker();
+    subscribeChat();
+  }
+
+  function showGate() {
+    const gate = $('#gate');
+    if ($('#app')) $('#app').hidden = true;
+    if (!gate) return;
+    gate.hidden = false;
+    const nick = $('#gate-nick');
+    if (nick && !nick.value) nick.value = state.nick || '';
+    const gid = $('#gate-id');
+    if (gid && !gid.value) gid.value = state.gameId || '';
+    icons();
+  }
+
+  async function signIn(e) {
+    e.preventDefault();
+    const err = $('#gate-error');
+    const fail = (msg) => {
+      if (!err) return;
+      err.textContent = msg;
+      err.classList.remove('hidden');
+    };
+
+    const nick = String($('#gate-nick')?.value || '').trim().slice(0, 24);
+    const gameId = String($('#gate-id')?.value || '').trim().slice(0, 20);
+    const pass = String($('#gate-pass')?.value || '');
+    const expected = String(CFG.CLAN_ACCESS_PASSWORD || '');
+
+    if (err) err.classList.add('hidden');
+    if (!nick) return fail('Введите игровой ник');
+    if (!expected) return fail('Клановый пароль не задан в config.js');
+    if (pass !== expected) return fail('Неверный клановый пароль');
+
+    const btn = $('#gate-submit');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Проверяем…';
+    }
+
+    try {
+      if (!DEMO) {
+        const pattern = nick.replace(/[\\%_]/g, (m) => '\\' + m);
+        const { data: found, error: findErr } = await sb
+          .from('members')
+          .select('*')
+          .ilike('nick', pattern)
+          .limit(1);
+        if (findErr) throw findErr;
+
+        if (found && found.length) {
+          state.nick = String(found[0].nick || nick);
+          state.gameId = found[0].game_id || gameId;
+        } else {
+          const { error: insErr } = await sb.from('members').insert({
+            nick,
+            game_id: gameId || null,
+            role: 'Участник',
+            power: 0,
+            level: 1,
+          });
+          if (insErr) throw insErr;
+          state.nick = nick;
+          state.gameId = gameId;
+        }
+      } else {
+        state.nick = nick;
+        state.gameId = gameId;
+      }
+
+      localStorage.setItem('nl_nick', state.nick);
+      if (state.gameId) localStorage.setItem('nl_game_id', state.gameId);
+      localStorage.setItem('nl_access', '1');
+      state.authed = true;
+
+      if ($('#gate')) $('#gate').hidden = true;
+      if ($('#app')) $('#app').hidden = false;
+      if ($('#nick-label')) $('#nick-label').textContent = state.nick;
+      if ($('#gate-pass')) $('#gate-pass').value = '';
+      closeModal();
+      toast(`Добро пожаловать, ${state.nick}`, 'success');
+      await startPortal();
+    } catch (error) {
+      console.error('[sign in]', error);
+      fail('Не удалось проверить состав. Попробуйте ещё раз.');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Войти в портал';
+      }
+    }
+  }
+
   async function init() {
     applyPortalHeader();
     $('#nick-label').textContent = state.nick || 'Ник';
+    $('#gate-nick')?.addEventListener('input', () => $('#gate-error')?.classList.add('hidden'));
     updateRoleBadge();
 
     bindGlobal();
     icons();
 
-    await loadAll();
-    render();
-    startTicker();
-    subscribeChat();
+    $('#gate-form')?.addEventListener('submit', signIn);
+
+    if (!state.authed) {
+      showGate();
+      return;
+    }
+
+    if ($('#gate')) $('#gate').hidden = true;
+    if ($('#app')) $('#app').hidden = false;
+    await startPortal();
   }
 
   if (document.readyState === 'loading') {

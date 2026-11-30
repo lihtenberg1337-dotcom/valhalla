@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  NOVA LEGION — конфигурация портала
+ *  Valhalla — конфигурация портала
  * ============================================================
  *  Заполните SUPABASE_URL и SUPABASE_ANON_KEY значениями
  *  из Supabase → Project Settings → API.
@@ -15,6 +15,9 @@ window.CONFIG = {
 
   // Публичный publishable key (sb_publishable_...). Безопасен для браузера.
   SUPABASE_ANON_KEY: 'sb_publishable_aO3akJlODpfb8qHHLcuSqw_B-cVWcIm',
+
+  // Общий клановый пароль. По нему открывается вход на портал.
+  CLAN_ACCESS_PASSWORD: 'valhalla2026',
 
   // Мастер-код, который открывает роль «Разраб» (dev).
   ADMIN_PASSWORD: 'clan2026',
@@ -58,6 +61,6 @@ window.CONFIG = {
   },
 
   // Оформление шапки
-  CLAN_NAME: 'NOVA LEGION',
-  CLAN_TAG: '#NVL',
+  CLAN_NAME: 'Valhalla',
+  CLAN_TAG: '#VLH',
 };

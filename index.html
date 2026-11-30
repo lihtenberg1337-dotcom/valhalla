@@ -4,8 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#090d16" />
-  <meta name="description" content="Мобильный портал игрового клана: состав, кланвары, промокоды, чат и гайды." />
-  <title>NOVA LEGION — портал клана</title>
+  <meta name="description" content="Мобильный портал игрового клана Valhalla: состав, клановые войны, промокоды, чат и гайды." />
+  <title>Valhalla — портал клана</title>
+
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -39,16 +43,54 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="app" class="min-h-dvh">
+  <!-- ================= Вход по клановому паролю ================= -->
+  <div id="gate" class="gate">
+    <div class="gate-card">
+      <div class="flex flex-col items-center text-center">
+        <div class="grid h-16 w-16 place-items-center rounded-3xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-glow">
+          <span class="text-[19px] font-extrabold tracking-tight text-white">VAL</span>
+        </div>
+        <h1 id="gate-name" class="mt-4 text-[22px] font-extrabold leading-tight text-white">Valhalla</h1>
+        <p class="mt-1 text-[11.5px] leading-snug text-slate-400">
+          Закрытый портал клана. Вход по общему клановому паролю.
+        </p>
+      </div>
+
+      <form id="gate-form" class="mt-5 space-y-3" autocomplete="off">
+        <label class="fld">
+          <span>Игровой ник</span>
+          <input id="gate-nick" class="inp" type="text" maxlength="24" required placeholder="Например, Vortex" />
+        </label>
+        <label class="fld">
+          <span>Игровой ID (необязательно)</span>
+          <input id="gate-id" class="inp" type="text" inputmode="numeric" maxlength="20" placeholder="7420193" />
+        </label>
+        <label class="fld">
+          <span>Клановый пароль</span>
+          <input id="gate-pass" class="inp" type="password" required placeholder="••••••••" />
+        </label>
+
+        <p id="gate-error" class="gate-error hidden" role="alert"></p>
+
+        <button id="gate-submit" class="btn-primary" type="submit">Войти в портал</button>
+      </form>
+
+      <p class="mt-4 text-center text-[10.5px] leading-relaxed text-slate-600">
+        Впервые здесь? Ник автоматически добавится в состав клана.
+      </p>
+    </div>
+  </div>
+
+  <div id="app" class="min-h-dvh" hidden>
     <!-- ================= Header ================= -->
     <header class="sticky top-0 z-40 border-b border-white/5 bg-[#090d16]/85 backdrop-blur-xl">
       <div class="mx-auto flex max-w-md items-center gap-2 px-4 py-3 md:border-x md:border-white/5">
         <div id="clan-title" class="flex min-w-0 flex-1 select-none items-center gap-3">
           <div class="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-glow">
-            <span class="text-[13px] font-extrabold tracking-tight text-white">NL</span>
+            <span id="brand-mark" class="text-[12px] font-extrabold tracking-tight text-white">VAL</span>
           </div>
           <div class="min-w-0">
-            <h1 id="clan-name" class="truncate text-[15px] font-bold leading-tight text-white">NOVA LEGION</h1>
+            <h1 id="clan-name" class="truncate text-[15px] font-bold leading-tight text-white">Valhalla</h1>
             <p class="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
               <span class="relative flex h-1.5 w-1.5">
                 <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70"></span>
@@ -56,7 +98,7 @@
               </span>
               <span id="online-count">1 онлайн</span>
               <span class="text-slate-600">·</span>
-              <span id="clan-tag" class="text-slate-500">#NVL</span>
+              <span id="clan-tag" class="text-slate-500">#VLH</span>
             </p>
           </div>
         </div>
