@@ -710,10 +710,16 @@
       return;
     }
     if (!confirm('Удалить это сообщение?')) return;
-    const { error } = await sb.from('messages').delete().eq('id', id);
+    // PostgREST при RLS-блокировке отвечает 200 и не трогает строки,
+    // поэтому просим вернуть удалённые строки и проверяем их количество.
+    const { data, error } = await sb.from('messages').delete().eq('id', id).select('id');
     if (error) {
       console.error('[chat delete]', error);
-      toast('Не удалось удалить сообщение', 'error');
+      toast(`Не удалось удалить сообщение: ${error.message}`, 'error', 4200);
+      return;
+    }
+    if (!data || !data.length) {
+      toast('Supabase не удалил сообщение: RLS блокирует DELETE в таблице messages. Выполните SQL-политику для messages.', 'error', 6000);
       return;
     }
     state.messages = state.messages.filter((m) => String(m.id) !== String(id));
@@ -1264,10 +1270,14 @@
       toast('Звание обновлено', 'success');
       return;
     }
-    const { error } = await sb.from('members').update({ role }).eq('id', id);
+    const { data, error } = await sb.from('members').update({ role }).eq('id', id).select('id');
     if (error) {
       console.error('[member role]', error);
-      toast('Не удалось изменить звание', 'error');
+      toast(`Не удалось изменить звание: ${error.message}`, 'error', 4200);
+      return;
+    }
+    if (!data || !data.length) {
+      toast('Supabase не изменил звание: RLS блокирует UPDATE в таблице members. Выполните SQL-политику для members.', 'error', 6000);
       return;
     }
     await reload('members');
@@ -1391,10 +1401,14 @@
       toast('Подключите Supabase, чтобы сохранять данные', 'error');
       return false;
     }
-    const { error } = await sb.from(section).insert(data);
+    const { data: inserted, error } = await sb.from(section).insert(data).select('id');
     if (error) {
       console.error('[admin insert]', error);
       toast(error.message || 'Ошибка сохранения', 'error', 3200);
+      return false;
+    }
+    if (!inserted || !inserted.length) {
+      toast(`Supabase не сохранил запись в ${section}: RLS блокирует INSERT.`, 'error', 6000);
       return false;
     }
     await reload(section === 'cw_roster' ? 'cw_roster' : section);
@@ -1407,10 +1421,14 @@
       return;
     }
     if (!confirm(`Удалить «${label || 'запись'}»?`)) return;
-    const { error } = await sb.from(table).delete().eq('id', id);
+    const { data, error } = await sb.from(table).delete().eq('id', id).select('id');
     if (error) {
       console.error('[admin delete]', error);
-      toast('Не удалось удалить', 'error');
+      toast(`Не удалось удалить: ${error.message}`, 'error', 4200);
+      return;
+    }
+    if (!data || !data.length) {
+      toast(`Supabase не удалил запись: RLS блокирует DELETE в таблице ${table}. Выполните SQL-политику для ${table}.`, 'error', 6000);
       return;
     }
     await reload(table);
@@ -1533,10 +1551,14 @@
       state.punishments.unshift({ id: `local-${Date.now()}`, created_at: new Date().toISOString(), ...row });
       return true;
     }
-    const { error } = await sb.from('punishments').insert(row);
+    const { data: inserted, error } = await sb.from('punishments').insert(row).select('id');
     if (error) {
       console.error('[punish insert]', error);
       toast(error.message || 'Не удалось сохранить наказание', 'error', 3200);
+      return false;
+    }
+    if (!inserted || !inserted.length) {
+      toast('Supabase не сохранил наказание: RLS блокирует INSERT в таблице punishments.', 'error', 6000);
       return false;
     }
     await reload('punishments');
@@ -1548,10 +1570,14 @@
     if (DEMO || String(id).startsWith('local-')) {
       state.punishments = (state.punishments || []).filter((p) => String(p.id) !== String(id));
     } else {
-      const { error } = await sb.from('punishments').delete().eq('id', id);
+      const { data, error } = await sb.from('punishments').delete().eq('id', id).select('id');
       if (error) {
         console.error('[punish delete]', error);
-        toast('Не удалось снять наказание', 'error');
+        toast(`Не удалось снять наказание: ${error.message}`, 'error', 4200);
+        return;
+      }
+      if (!data || !data.length) {
+        toast('Supabase не снял наказание: RLS блокирует DELETE в таблице punishments.', 'error', 6000);
         return;
       }
       await reload('punishments');
@@ -1568,20 +1594,45 @@
   }
 
   async function clearChat() {
-    if (!can('dev')) return;
-    if (!confirm('Удалить все сообщения чата?')) return;
+    if (!can('dev')) {
+      toast('Очистка чата доступна только роли «Разраб»', 'error');
+      return;
+    }
+    if (!confirm('Удалить все сообщения чата? Действие необратимо.')) return;
+
     if (DEMO) {
       state.messages = [];
-    } else {
-      const { error } = await sb.from('messages').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-      if (error) {
-        console.error('[chat clear]', error);
-        toast('Не удалось очистить чат', 'error');
-        return;
-      }
-      state.messages = [];
+      toast('Чат очищен', 'success');
+      renderAdminBody($('#admin-body'));
+      if (state.tab === 'chat') render();
+      return;
     }
-    toast('Чат очищен', 'success');
+
+    // Удаляем все строки и просим вернуть их id: так видно реальное количество.
+    const { data, error } = await sb.from('messages').delete().not('id', 'is', null).select('id');
+    if (error) {
+      console.error('[chat clear]', error);
+      toast(`Не удалось очистить чат: ${error.message}`, 'error', 5200);
+      return;
+    }
+
+    const deleted = (data || []).length;
+    if (!deleted) {
+      // RLS: PostgREST вернул 200 и пустой список — в базе всё осталось.
+      await refreshMessages();
+      renderAdminBody($('#admin-body'));
+      if (state.tab === 'chat') render();
+      toast(
+        'База не удалила ни одного сообщения: RLS блокирует DELETE в таблице messages. ' +
+          'Выполните в Supabase SQL: create policy "public delete messages" on public.messages for delete using (true);',
+        'error',
+        9000
+      );
+      return;
+    }
+
+    state.messages = [];
+    toast(`Чат очищен: удалено сообщений — ${deleted}`, 'success');
     renderAdminBody($('#admin-body'));
     if (state.tab === 'chat') render();
   }

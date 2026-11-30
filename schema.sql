@@ -177,6 +177,12 @@ drop policy if exists "public insert messages" on public.messages;
 create policy "public insert messages" on public.messages
   for insert with check (source in ('web', 'tg') and char_length(text) between 1 and 1000);
 
+-- Удаление сообщений: кнопка «Очистить чат» и удаление сообщения модератором.
+-- Без политики DELETE PostgREST отвечает 200 и удаляет 0 строк, а чат
+-- после перезагрузки снова появляется.
+drop policy if exists "public delete messages" on public.messages;
+create policy "public delete messages" on public.messages for delete using (true);
+
 -- Админ-запись (демо). Для продакшена ограничьте доступ.
 drop policy if exists "demo write members"    on public.members;
 drop policy if exists "demo write cw_roster"  on public.cw_roster;
