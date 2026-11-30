@@ -104,6 +104,15 @@
 
   const fmtNum = (v) => nums(v).toLocaleString('ru-RU');
 
+  // SHA-256 (hex) личного пароля игрока — нативный Web Crypto.
+  async function hashPassword(password) {
+    const bytes = new TextEncoder().encode(String(password));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
   function icons() {
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
       window.lucide.createIcons({ attrs: { 'stroke-width': 1.9 } });
@@ -223,6 +232,7 @@
 
     state.messages = (state.messages || []).slice().reverse();
     state.loading = false;
+    syncRoleFromDb();
   }
 
   async function reload(table) {
@@ -244,6 +254,7 @@
     }
     const key = map[table];
     state[key] = data || [];
+    if (table === 'members') syncRoleFromDb();
   }
 
   /* ============================================================
@@ -276,7 +287,15 @@
 
   function roleBadge(role) {
     const r = String(role || 'Участник');
-    const cls = /глав|lead/i.test(r) ? 'role-head' : /офицер|officer/i.test(r) ? 'role-officer' : 'role-member';
+    const cls = /разраб|dev/i.test(r)
+      ? 'role-dev'
+      : /глав|лидер|lead/i.test(r)
+        ? 'role-head'
+        : /старейшин|elder/i.test(r)
+          ? 'role-elder'
+          : /офицер|officer/i.test(r)
+            ? 'role-officer'
+            : 'role-member';
     return `<span class="badge ${cls}">${esc(r)}</span>`;
   }
 
@@ -299,15 +318,92 @@
     return !!(r && Array.isArray(r.caps) && r.caps.includes(cap));
   }
 
+  // Пароль есть только у роли «Разраб». Остальные роли выдаются через базу (members).
   function roleByCode(code) {
     const c = String(code || '').trim().toLowerCase();
     if (!c) return null;
-    if (String(CFG.ADMIN_PASSWORD || '').toLowerCase() === c) return 'dev';
-    const entries = Object.entries(CFG.ROLES || {});
-    for (const [key, def] of entries) {
-      if (String((def && def.code) || '').toLowerCase() === c) return key;
-    }
+    const devCode = String((CFG.ROLES && CFG.ROLES.dev && CFG.ROLES.dev.code) || '').toLowerCase();
+    const master = String(CFG.ADMIN_PASSWORD || '').toLowerCase();
+    if ((devCode && c === devCode) || (master && c === master)) return 'dev';
     return null;
+  }
+
+  /* ---------- Роли из базы (members.role) ---------- */
+  const DB_ROLE_KEYS = {
+    'офицер': 'officer',
+    'старейшина': 'elder',
+    'лидер': 'leader',
+    'глава': 'leader',
+    'разраб': 'dev',
+  };
+
+  function roleKeyFromDb(label) {
+    return DB_ROLE_KEYS[String(label || '').trim().toLowerCase()] || '';
+  }
+
+  function myMemberRow() {
+    const nick = String(state.nick || '').trim().toLowerCase();
+    if (!nick) return null;
+    return (state.members || []).find((m) => String(m.nick || '').trim().toLowerCase() === nick) || null;
+  }
+
+  /**
+   * Права всех, кроме Разраба, определяются записью в members.
+   * «Разраб» в базе без пароля тех-доступ не даёт — нужен код Разраба.
+   */
+  function syncRoleFromDb() {
+    if (!state.authed) return;
+    if (DEMO) {
+      updateRoleBadge();
+      return;
+    }
+    if (localStorage.getItem('nl_role') === 'dev') {
+      state.role = 'dev';
+      updateRoleBadge();
+      return;
+    }
+    const row = myMemberRow();
+    const key = row ? roleKeyFromDb(row.role) : '';
+    state.role = key === 'dev' ? '' : key;
+    if (state.role) localStorage.setItem('nl_role', state.role);
+    else localStorage.removeItem('nl_role');
+    updateRoleBadge();
+  }
+
+  // После ввода кода Разраба сразу ставим звание «Разраб» в составе.
+  async function grantDevRoleInDb() {
+    if (DEMO || !state.nick) return;
+    const pattern = String(state.nick).replace(/[\\%_]/g, (m) => '\\' + m);
+    const { data, error } = await sb
+      .from('members')
+      .update({ role: 'Разраб' })
+      .ilike('nick', pattern)
+      .select('id, nick, role');
+    if (error) {
+      console.error('[dev role]', error);
+      toast(`Разраб: не удалось обновить звание в составе — ${error.message}${roleSqlHint(error.message)}`, 'error', 9000);
+      return;
+    }
+    if (!data || !data.length) {
+      toast('Разраб: база не изменила звание в составе (RLS блокирует UPDATE в members).', 'error', 6000);
+      return;
+    }
+    const row = (state.members || []).find((m) => String(m.id) === String(data[0].id));
+    if (row) row.role = 'Разраб';
+    onDataChanged();
+  }
+
+  async function demoteDevRoleInDb() {
+    if (DEMO || !state.nick) return;
+    const pattern = String(state.nick).replace(/[\\%_]/g, (m) => '\\' + m);
+    const { error } = await sb
+      .from('members')
+      .update({ role: 'Участник' })
+      .ilike('nick', pattern)
+      .select('id');
+    if (error) console.warn('[dev role exit]', error.message);
+    const row = myMemberRow();
+    if (row) row.role = 'Участник';
   }
 
   function updateRoleBadge() {
@@ -1028,10 +1124,12 @@
           </label>
           <button class="btn-primary" type="submit">Сохранить</button>
           <button class="btn-ghost" type="button" data-close>Отмена</button>
+          <button class="btn-ghost" type="button" data-logout>Выйти из аккаунта</button>
         </form>`,
       onMount(sheet) {
         const input = $('#nick-input', sheet);
         input?.focus();
+        $('[data-logout]', sheet)?.addEventListener('click', logout);
         $('#nick-form', sheet).addEventListener('submit', (e) => {
           e.preventDefault();
           const v = input.value.trim().slice(0, 24);
@@ -1237,14 +1335,25 @@
       </div>`;
   }
 
-  const MEMBER_ROLES = ['Глава', 'Офицер', 'Участник'];
+  const BASE_MEMBER_ROLES = ['Участник', 'Офицер', 'Старейшина', 'Лидер'];
+  const DB_MEMBER_ROLES = ['Участник', 'Офицер', 'Старейшина', 'Лидер', 'Разраб', 'Глава'];
+
+  function memberRoleOptions(current) {
+    const list = BASE_MEMBER_ROLES.slice();
+    if (state.role === 'dev') list.push('Разраб');
+    const cur = String(current || '').trim();
+    if (cur && !list.includes(cur)) list.push(cur);
+    return list;
+  }
 
   function membersAdminBody() {
     const rows = (state.members || []).slice().sort((a, b) => String(a.nick || '').localeCompare(String(b.nick || ''), 'ru'));
     return `
       <p class="mt-3 text-[11px] leading-relaxed text-slate-500">
-        Состав пополняется автоматически: игрок входит по клановому паролю и его ник добавляется в список.
-        Здесь можно сменить звание или удалить игрока.
+        Состав пополняется автоматически: игрок входит по нику и появляется в списке.
+        Роли <b class="text-slate-300">Офицер</b>, <b class="text-slate-300">Старейшина</b> и
+        <b class="text-slate-300">Лидер</b> выдаются здесь — выберите звание в списке.
+        Пароль нужен только для «Разраба», а кнопка с ключом сбрасывает личный пароль игрока.
       </p>
       <div class="mt-3 space-y-1.5">
         ${
@@ -1258,8 +1367,12 @@
             </div>
             <select class="inp" style="max-width:7.5rem;padding:6px 8px;font-size:12px"
                     data-member-role="${esc(String(m.id ?? ''))}" aria-label="Звание ${esc(m.nick)}">
-              ${MEMBER_ROLES.map((r) => `<option ${r === m.role ? 'selected' : ''}>${r}</option>`).join('')}
+              ${memberRoleOptions(m.role).map((r) => `<option ${r === m.role ? 'selected' : ''}>${r}</option>`).join('')}
             </select>
+            <button class="icon-btn" type="button" title="Сброс пароля"
+                    data-pass-reset="${esc(String(m.id ?? ''))}" data-pass-nick="${esc(m.nick)}">
+              <i data-lucide="key-round"></i>
+            </button>
             <button class="icon-btn danger" type="button" title="Удалить игрока"
                     data-del-table="members" data-del-id="${esc(String(m.id ?? ''))}" data-del-label="${esc(m.nick)}">
               <i data-lucide="trash-2"></i>
@@ -1272,8 +1385,23 @@
       </div>`;
   }
 
+  const ROLE_CHECK_SQL =
+    "alter table public.members drop constraint if exists members_role_check; " +
+    "alter table public.members add constraint members_role_check " +
+    "check (role in ('Глава','Лидер','Старейшина','Офицер','Участник','Разраб'));";
+
+  function roleSqlHint(message) {
+    return /check constraint|members_role_check|violates/i.test(String(message || ''))
+      ? ` Сначала разрешите новые роли в Supabase SQL Editor: ${ROLE_CHECK_SQL}`
+      : '';
+  }
+
   async function changeMemberRole(id, role) {
-    if (!id || !MEMBER_ROLES.includes(role)) return;
+    if (!id || !DB_MEMBER_ROLES.includes(role)) return;
+    if (role === 'Разраб' && state.role !== 'dev') {
+      toast('Роль «Разраб» выдаётся только кодом Разраба', 'error');
+      return;
+    }
     if (DEMO) {
       const m = (state.members || []).find((x) => String(x.id) === String(id));
       if (m) m.role = role;
@@ -1283,17 +1411,41 @@
     const { data, error } = await sb.from('members').update({ role }).eq('id', id).select('id');
     if (error) {
       console.error('[member role]', error);
-      toast(`Не удалось изменить звание: ${error.message}`, 'error', 4200);
+      toast(`Не удалось изменить роль: ${error.message}${roleSqlHint(error.message)}`, 'error', 9000);
       return;
     }
     if (!data || !data.length) {
-      toast('Supabase не изменил звание: RLS блокирует UPDATE в таблице members. Выполните SQL-политику для members.', 'error', 6000);
+      toast('Supabase не изменил роль: RLS блокирует UPDATE в таблице members. Выполните SQL-политику для members.', 'error', 6000);
       return;
     }
     await reload('members');
-    toast('Звание обновлено', 'success');
+    toast('Роль обновлена', 'success');
     onDataChanged();
     renderAdminBody($('#admin-body'));
+  }
+
+  async function resetMemberPassword(id, nick) {
+    if (!id) return;
+    if (!window.confirm(`Сбросить пароль игрока ${nick}? При следующем входе он задаст новый.`)) return;
+    if (DEMO) {
+      toast('Пароль сброшен: при следующем входе игрок задаст новый', 'success', 4200);
+      return;
+    }
+    const { data, error } = await sb
+      .from('members')
+      .update({ password_hash: null })
+      .eq('id', id)
+      .select('id');
+    if (error) {
+      console.error('[password reset]', error);
+      toast(`Не удалось сбросить пароль: ${error.message}`, 'error', 6000);
+      return;
+    }
+    if (!data || !data.length) {
+      toast('Supabase не сбросил пароль: RLS блокирует UPDATE в таблице members.', 'error', 6000);
+      return;
+    }
+    toast('Пароль сброшен: при следующем входе игрок задаст новый', 'success', 4200);
   }
 
   function chatAdminBody() {
@@ -1519,6 +1671,10 @@
       sel.addEventListener('change', () => changeMemberRole(sel.dataset.memberRole, sel.value))
     );
 
+    $$('[data-pass-reset]', body).forEach((b) =>
+      b.addEventListener('click', () => resetMemberPassword(b.dataset.passReset, b.dataset.passNick || ''))
+    );
+
     $('[data-chat-refresh]', body)?.addEventListener('click', async () => {
       await refreshMessages();
       renderAdminBody(body);
@@ -1647,7 +1803,8 @@
     if (state.tab === 'chat') render();
   }
 
-  function exitRole() {
+  async function exitRole() {
+    if (localStorage.getItem('nl_role') === 'dev') await demoteDevRoleInDb();
     state.role = '';
     localStorage.removeItem('nl_role');
     updateRoleBadge();
@@ -1669,7 +1826,7 @@
     }
     openSheet({
       title: 'Код доступа',
-      subtitle: 'Введите код роли из config.js (ROLES). Роль сохранится в этом браузере.',
+      subtitle: 'Пароль нужен только для роли «Разраб». Остальные роли выдаются в базе — во вкладке «Состав».',
       iconName: 'shield',
       body: `
         <form id="admin-login">
@@ -1693,6 +1850,7 @@
             updateRoleBadge();
             closeModal();
             toast(`Роль: ${roleDef(role).label}`, 'success');
+            if (role === 'dev') grantDevRoleInDb();
             openAdminPanel();
             if (state.tab === 'chat') render();
           } else {
@@ -2019,9 +2177,12 @@
     };
 
     const nick = String($('#gate-nick')?.value || '').trim().slice(0, 24);
+    const passInput = $('#gate-pass');
+    const pass = String(passInput?.value || '').trim();
 
     if (err) err.classList.add('hidden');
     if (!nick) return fail('Введите игровой ник');
+    if (pass.length < 4) return fail('Пароль должен быть не короче 4 символов');
 
     const btn = $('#gate-submit');
     signingIn = true;
@@ -2030,28 +2191,51 @@
       btn.textContent = 'Проверяем…';
     }
 
-    // Ник принят: дальше любая ошибка базы не должна запирать вход.
+    // Ник принят: дальше любая ошибка базы не должна запирать вход
+    // (кроме неверного пароля — он закрывает вход).
     state.nick = state.nick || nick;
 
     try {
       if (!DEMO) {
+        const hash = await hashPassword(pass);
         const pattern = nick.replace(/[\\%_]/g, (m) => '\\' + m);
         const { data: found, error: findErr } = await sb
           .from('members')
-          .select('*')
+          .select('id, nick, role, password_hash')
           .ilike('nick', pattern)
           .limit(1);
         if (findErr) throw findErr;
 
-        if (found && found.length) {
-          state.nick = String(found[0].nick || nick);
-        } else {
+        const row = found && found[0];
+        if (!row) {
+          // Новый игрок: сразу сохраняем хэш пароля.
           const { error: insErr } = await sb.from('members').insert({
             nick,
             role: 'Участник',
+            password_hash: hash,
           });
           if (insErr) throw insErr;
           state.nick = nick;
+        } else if (!row.password_hash) {
+          // Запись из старой версии без пароля: задаём пароль при первом входе.
+          const { data: upd, error: updErr } = await sb
+            .from('members')
+            .update({ password_hash: hash })
+            .eq('id', row.id)
+            .select('id');
+          if (updErr) throw updErr;
+          if (!upd || !upd.length) throw new Error('RLS блокирует UPDATE в таблице members');
+          state.nick = String(row.nick || nick);
+        } else if (String(row.password_hash) !== hash) {
+          fail('Неверный пароль для этого ника');
+          signingIn = false;
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Войти / Зарегистрироваться';
+          }
+          return;
+        } else {
+          state.nick = String(row.nick || nick);
         }
       } else {
         state.nick = nick;
@@ -2070,6 +2254,7 @@
       state.authed = true;
 
       unlockPortal();
+      if (passInput) passInput.value = '';
       if ($('#nick-label')) $('#nick-label').textContent = state.nick;
       closeModal();
       toast(`Добро пожаловать, ${state.nick}`, 'success');
@@ -2083,15 +2268,62 @@
       signingIn = false;
       if (btn) {
         btn.disabled = false;
-        btn.textContent = 'Войти в портал';
+        btn.textContent = 'Войти / Зарегистрироваться';
       }
     }
+  }
+
+  function logout() {
+    if (state.channel) {
+      try { state.channel.unsubscribe(); } catch (e) { /* ignore */ }
+      state.channel = null;
+    }
+    if (state.ticker) {
+      clearInterval(state.ticker);
+      state.ticker = null;
+    }
+    state.authed = false;
+    state.role = '';
+    state.nick = '';
+    state.messages = [];
+    state.unread = 0;
+    localStorage.removeItem('nl_access');
+    localStorage.removeItem('nl_nick');
+    localStorage.removeItem('nl_role');
+    updateRoleBadge();
+    updateUnreadBadge();
+    const label = $('#nick-label');
+    if (label) label.textContent = 'Ник';
+    const passField = $('#gate-pass');
+    if (passField) {
+      passField.value = '';
+      passField.type = 'password';
+    }
+    const nickField = $('#gate-nick');
+    if (nickField) nickField.value = '';
+    closeModal();
+    showGate();
+    toast('Вы вышли из аккаунта', 'info');
   }
 
   async function init() {
     applyPortalHeader();
     $('#nick-label').textContent = state.nick || 'Ник';
     $('#gate-nick')?.addEventListener('input', () => $('#gate-error')?.classList.add('hidden'));
+    $('#gate-pass')?.addEventListener('input', () => $('#gate-error')?.classList.add('hidden'));
+    $('#gate-pass-eye')?.addEventListener('click', () => {
+      const field = $('#gate-pass');
+      if (!field) return;
+      const show = field.type === 'password';
+      field.type = show ? 'text' : 'password';
+      const eye = $('#gate-pass-eye');
+      if (eye) {
+        eye.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль');
+        eye.title = show ? 'Скрыть пароль' : 'Показать пароль';
+        eye.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}"></i>`;
+      }
+      icons();
+    });
     updateRoleBadge();
 
     bindGlobal();

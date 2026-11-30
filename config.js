@@ -12,7 +12,7 @@
 window.CONFIG = {
   // Версия сборки: при изменении обновите также VERSION в инлайн-скрипте index.html
   // и параметры ?v= у style.css / config.js / app.js.
-  APP_VERSION: '1.0.4',
+  APP_VERSION: '1.0.6',
 
   // Project URL, например https://abcdefgh.supabase.co
   SUPABASE_URL: 'https://cbcjgakdxbrfskncjdpy.supabase.co',
@@ -24,8 +24,9 @@ window.CONFIG = {
   ADMIN_PASSWORD: 'clan2026',
 
   /**
-   * Коды доступа ролей (как в Discord).
-   * Введите код в админке — роль сохранится в localStorage и покажется бейджем.
+   * Пароль есть только у роли «Разраб» (code ниже).
+   * Остальные роли — Офицер / Старейшина / Лидер — выдаются в базе (таблица members)
+   * из админ-панели во вкладке «Состав».
    *
    * sections — разделы админки, доступные роли.
    * caps     — особые права: chatmod (удаление сообщений, баны), dev (тех. вкладка).
@@ -34,21 +35,18 @@ window.CONFIG = {
     officer: {
       label: 'Офицер',
       short: 'ОФ',
-      code: 'officer2026',
       sections: ['promocodes', 'events'],
       caps: [],
     },
     elder: {
       label: 'Старейшина',
       short: 'СТ',
-      code: 'elder2026',
       sections: ['promocodes', 'events', 'cw_roster', 'punishments'],
       caps: [],
     },
     leader: {
       label: 'Лидер',
       short: 'ЛД',
-      code: 'leader2026',
       sections: ['promocodes', 'events', 'cw_roster', 'punishments', 'members', 'guides', 'rules'],
       caps: ['chatmod'],
     },

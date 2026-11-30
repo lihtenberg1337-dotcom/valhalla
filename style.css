@@ -811,6 +811,45 @@ body::before {
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
   animation: pageIn 0.3s ease both;
 }
+.gate-pass {
+  position: relative;
+}
+
+.gate-pass .inp {
+  padding-right: 2.6rem;
+}
+
+.gate-eye {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 0.55rem;
+  color: #94a3b8;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.gate-eye:hover {
+  color: #e2e8f0;
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.gate-eye svg {
+  width: 16px;
+  height: 16px;
+}
+
+.gate-hint {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #64748b;
+  text-align: center;
+}
+
 .gate-error {
   padding: 8px 10px;
   border: 1px solid rgba(248, 113, 113, 0.35);

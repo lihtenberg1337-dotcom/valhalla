@@ -44,11 +44,22 @@ create table if not exists public.members (
   nick        text        not null,
   game_id     text,
   role        text        not null default 'Участник'
-                          check (role in ('Глава', 'Офицер', 'Участник')),
+                          check (role in ('Глава', 'Лидер', 'Старейшина', 'Офицер', 'Участник', 'Разраб')),
+  password_hash text,
   power       bigint      default 0,
   level       int         default 1,
   created_at  timestamptz not null default now()
 );
+
+-- Миграция ролей (1.0.5): разрешаем «Лидер», «Старейшина» и «Разраб».
+-- Выполните этот блок в SQL Editor Supabase, если таблица members создана раньше.
+alter table public.members drop constraint if exists members_role_check;
+alter table public.members
+  add constraint members_role_check
+  check (role in ('Глава', 'Лидер', 'Старейшина', 'Офицер', 'Участник', 'Разраб'));
+
+-- Миграция 1.0.6: личный пароль игрока (SHA-256 в hex, задаётся при первом входе).
+alter table public.members add column if not exists password_hash text;
 
 -- Состав на клановые войны: main = основа, reserve = замена/резерв
 create table if not exists public.cw_roster (
