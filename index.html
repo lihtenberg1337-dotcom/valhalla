@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="description" content="Мобильный портал игрового клана: состав, кланвары, промокоды, чат и гайды." />
+  <title>NOVA LEGION — портал клана</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            night: '#090d16',
+            panel: '#0f172a',
+            ink: '#1a2438',
+            gold: '#f5c76a'
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace']
+          },
+          boxShadow: {
+            glow: '0 0 30px -8px rgba(99,102,241,.65)'
+          }
+        }
+      }
+    };
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="min-h-dvh">
+    <!-- ================= Header ================= -->
+    <header class="sticky top-0 z-40 border-b border-white/5 bg-[#090d16]/85 backdrop-blur-xl">
+      <div class="mx-auto flex max-w-md items-center gap-2 px-4 py-3 md:border-x md:border-white/5">
+        <div id="clan-title" class="flex min-w-0 flex-1 select-none items-center gap-3">
+          <div class="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 shadow-glow">
+            <span class="text-[13px] font-extrabold tracking-tight text-white">NL</span>
+          </div>
+          <div class="min-w-0">
+            <h1 id="clan-name" class="truncate text-[15px] font-bold leading-tight text-white">NOVA LEGION</h1>
+            <p class="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span class="relative flex h-1.5 w-1.5">
+                <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70"></span>
+                <span class="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+              </span>
+              <span id="online-count">1 онлайн</span>
+              <span class="text-slate-600">·</span>
+              <span id="clan-tag" class="text-slate-500">#NVL</span>
+            </p>
+          </div>
+        </div>
+
+        <span id="role-badge" class="badge role-pill hidden"></span>
+
+        <button
+          id="nick-btn"
+          type="button"
+          class="flex max-w-[112px] items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition active:scale-95"
+          title="Указать игровой ник"
+        >
+          <i data-lucide="user-round" class="h-3.5 w-3.5"></i>
+          <span id="nick-label" class="truncate">Ник</span>
+        </button>
+
+        <button
+          id="admin-btn"
+          type="button"
+          aria-label="Админ-панель"
+          class="-mr-1 p-1 opacity-25 transition hover:opacity-80"
+          title="Админ-панель"
+        >
+          <i data-lucide="shield" class="h-4 w-4"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- ================= View ================= -->
+    <main id="view" class="mx-auto max-w-md pb-32 md:border-x md:border-white/5"></main>
+
+    <!-- ================= Tab bar ================= -->
+    <nav class="tabbar" aria-label="Основная навигация">
+      <div class="tabbar-inner">
+        <button class="tab-btn active" data-tab="home" type="button">
+          <i data-lucide="layout-dashboard"></i><span>Главная</span>
+        </button>
+        <button class="tab-btn" data-tab="clan" type="button">
+          <i data-lucide="shield-half"></i><span>Клан</span>
+        </button>
+        <button class="tab-btn" data-tab="chat" type="button">
+          <i data-lucide="messages-square"></i><span>Чат</span>
+        </button>
+        <button class="tab-btn" data-tab="info" type="button">
+          <i data-lucide="book-open"></i><span>Инфо</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+  <div id="modal-root"></div>
+
+  <noscript>
+    <p style="padding:16px;color:#f87171">Для работы портала включите JavaScript.</p>
+  </noscript>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

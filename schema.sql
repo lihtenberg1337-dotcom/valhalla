@@ -1,0 +1,325 @@
+-- =====================================================================
+--  NOVA LEGION — схема базы данных для Supabase
+--  Выполните этот файл целиком в Supabase → SQL Editor → New query.
+--  Скрипт идемпотентен: повторный запуск не ломает существующие данные.
+-- =====================================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------------
+-- 0. ОДНОРАЗОВАЯ ОЧИСТКА УСТАРЕВШЕЙ СХЕМЫ
+-- Если в проекте остались таблицы предыдущей версии портала
+-- (members.nickname, messages.username, promocodes.is_active),
+-- они удаляются один раз, чтобы ниже создать актуальные.
+-- После пересоздания условие не срабатывает — блок безвреден.
+-- ВНИМАНИЕ: данные таблиц старого формата будут потеряны.
+-- ---------------------------------------------------------------------
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'members'
+      and column_name = 'nickname'
+  ) then
+    drop table if exists public.messages   cascade;
+    drop table if exists public.members    cascade;
+    drop table if exists public.cw_roster  cascade;
+    drop table if exists public.promocodes cascade;
+    drop table if exists public.events     cascade;
+    drop table if exists public.guides     cascade;
+    drop table if exists public.rules      cascade;
+    raise notice 'NOVA LEGION: устаревшие таблицы удалены.';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 1. ТАБЛИЦЫ
+-- ---------------------------------------------------------------------
+
+-- Состав клана
+create table if not exists public.members (
+  id          uuid primary key default gen_random_uuid(),
+  nick        text        not null,
+  game_id     text,
+  role        text        not null default 'Участник'
+                          check (role in ('Глава', 'Офицер', 'Участник')),
+  power       bigint      default 0,
+  level       int         default 1,
+  created_at  timestamptz not null default now()
+);
+
+-- Состав на кланвары: main = основа, reserve = замена/резерв
+create table if not exists public.cw_roster (
+  id           uuid primary key default gen_random_uuid(),
+  member_nick  text        not null,
+  game_id      text,
+  group_type   text        not null default 'main'
+                           check (group_type in ('main', 'reserve')),
+  position     int         not null default 1,
+  task         text,
+  created_at   timestamptz not null default now()
+);
+
+-- Промокоды
+create table if not exists public.promocodes (
+  id          uuid primary key default gen_random_uuid(),
+  code        text        not null,
+  reward      text        not null default '',
+  status      text        not null default 'active'
+                          check (status in ('active', 'expired')),
+  expires_at  timestamptz,
+  created_at  timestamptz not null default now()
+);
+
+-- Расписание ивентов
+create table if not exists public.events (
+  id          uuid primary key default gen_random_uuid(),
+  title       text        not null,
+  description text,
+  starts_at   timestamptz not null,
+  location    text,
+  created_at  timestamptz not null default now()
+);
+
+-- Гайды
+create table if not exists public.guides (
+  id          uuid primary key default gen_random_uuid(),
+  title       text        not null,
+  category    text        not null default 'Общее',
+  content     text        not null default '',
+  created_at  timestamptz not null default now()
+);
+
+-- Устав клана
+create table if not exists public.rules (
+  id           uuid primary key default gen_random_uuid(),
+  section      text        not null default 'Общее',
+  title        text        not null,
+  content      text        not null default '',
+  order_index  int         not null default 0,
+  created_at   timestamptz not null default now()
+);
+
+-- Общий чат
+create table if not exists public.messages (
+  id          uuid primary key default gen_random_uuid(),
+  nick        text        not null,
+  text        text        not null check (char_length(text) between 1 and 1000),
+  source      text        not null default 'web'
+                          check (source in ('web', 'tg')),
+  created_at  timestamptz not null default now()
+);
+
+-- Наказания: warn = варн, mute = мут чата, ban = блок доступа к порталу
+-- expires_at = null означает бессрочное наказание
+create table if not exists public.punishments (
+  id           uuid primary key default gen_random_uuid(),
+  target_nick  text        not null,
+  type         text        not null check (type in ('warn', 'mute', 'ban')),
+  reason       text,
+  expires_at   timestamptz,
+  issued_by    text,
+  created_at   timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
+-- 2. ИНДЕКСЫ
+-- ---------------------------------------------------------------------
+
+create index if not exists members_power_idx      on public.members (power desc);
+create index if not exists cw_roster_group_idx    on public.cw_roster (group_type, position);
+create index if not exists promocodes_status_idx  on public.promocodes (status);
+create index if not exists events_starts_idx      on public.events (starts_at);
+create index if not exists messages_created_idx   on public.messages (created_at desc);
+create index if not exists punishments_target_idx on public.punishments (lower(target_nick));
+
+-- ---------------------------------------------------------------------
+-- 3. RLS
+--    Публичное чтение для всех таблиц.
+--    Запись в чат — для всех (сайт + бот).
+--    Запись в админ-таблицы — для anon: ДЕМО-режим.
+--    В продакшене замените политики записи на проверку auth.uid()
+--    или используйте service_role ключ только на сервере.
+-- ---------------------------------------------------------------------
+
+alter table public.members    enable row level security;
+alter table public.cw_roster  enable row level security;
+alter table public.promocodes enable row level security;
+alter table public.events     enable row level security;
+alter table public.guides     enable row level security;
+alter table public.rules      enable row level security;
+alter table public.messages   enable row level security;
+alter table public.punishments enable row level security;
+
+-- Чтение
+drop policy if exists "public read members"    on public.members;
+drop policy if exists "public read cw_roster"  on public.cw_roster;
+drop policy if exists "public read promocodes" on public.promocodes;
+drop policy if exists "public read events"     on public.events;
+drop policy if exists "public read guides"     on public.guides;
+drop policy if exists "public read rules"      on public.rules;
+drop policy if exists "public read messages"   on public.messages;
+drop policy if exists "public read punishments" on public.punishments;
+
+create policy "public read members"    on public.members    for select using (true);
+create policy "public read cw_roster"  on public.cw_roster  for select using (true);
+create policy "public read promocodes" on public.promocodes for select using (true);
+create policy "public read events"     on public.events     for select using (true);
+create policy "public read guides"     on public.guides     for select using (true);
+create policy "public read rules"      on public.rules      for select using (true);
+create policy "public read messages"   on public.messages   for select using (true);
+create policy "public read punishments" on public.punishments for select using (true);
+
+-- Запись в чат (сайт и Telegram-бот)
+drop policy if exists "public insert messages" on public.messages;
+create policy "public insert messages" on public.messages
+  for insert with check (source in ('web', 'tg') and char_length(text) between 1 and 1000);
+
+-- Админ-запись (демо). Для продакшена ограничьте доступ.
+drop policy if exists "demo write members"    on public.members;
+drop policy if exists "demo write cw_roster"  on public.cw_roster;
+drop policy if exists "demo write promocodes" on public.promocodes;
+drop policy if exists "demo write events"     on public.events;
+drop policy if exists "demo write guides"     on public.guides;
+drop policy if exists "demo write rules"      on public.rules;
+drop policy if exists "demo write punishments" on public.punishments;
+
+create policy "demo write members"    on public.members    for all using (true) with check (true);
+create policy "demo write cw_roster"  on public.cw_roster  for all using (true) with check (true);
+create policy "demo write promocodes" on public.promocodes for all using (true) with check (true);
+create policy "demo write events"     on public.events     for all using (true) with check (true);
+create policy "demo write guides"     on public.guides     for all using (true) with check (true);
+create policy "demo write rules"      on public.rules      for all using (true) with check (true);
+create policy "demo write punishments" on public.punishments for all using (true) with check (true);
+
+-- ---------------------------------------------------------------------
+-- 4. ГРАНТЫ
+-- Supabase обычно выдаёт их сам, но если таблицы созданы в обход
+-- стандартного шаблона (или права отозваны), REST API отвечает
+-- "permission denied for table ..." (код 42501). Блок возвращает доступы.
+-- ---------------------------------------------------------------------
+
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public
+  to anon, authenticated, service_role;
+grant usage, select on all sequences in schema public
+  to anon, authenticated, service_role;
+alter default privileges in schema public
+  grant select, insert, update, delete on tables to anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------
+-- 5. REALTIME для messages
+-- ---------------------------------------------------------------------
+
+alter table public.messages replica identity full;
+alter table public.punishments replica identity full;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.messages;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.punishments;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 6. ДЕМО-ДАННЫЕ (только если таблица пуста)
+-- ---------------------------------------------------------------------
+
+do $$
+begin
+  if not exists (select 1 from public.members) then
+    insert into public.members (nick, game_id, role, power, level) values
+      ('Vortex',  '7420193', 'Глава',    1284000, 62),
+      ('Kira',    '7104552', 'Офицер',   1156000, 59),
+      ('Ragnar',  '7390011', 'Офицер',   1102300, 58),
+      ('Nyx',     '7821340', 'Участник',  964200, 55),
+      ('Ghost',   '7551290', 'Участник',  918700, 54),
+      ('Lumen',   '7668021', 'Участник',  884500, 52),
+      ('Sable',   '7701993', 'Участник',  821000, 50),
+      ('Orion',   '7912884', 'Участник',  790300, 49);
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from public.cw_roster) then
+    insert into public.cw_roster (member_nick, game_id, group_type, position, task) values
+      ('Vortex', '7420193', 'main',    1, 'Левый фланг, инициация'),
+      ('Kira',   '7104552', 'main',    2, 'Поддержка / хилы'),
+      ('Ragnar', '7390011', 'main',    3, 'Танк, держит центр'),
+      ('Nyx',    '7821340', 'main',    4, 'Правый фланг, урон'),
+      ('Ghost',  '7551290', 'reserve', 1, 'Замена танка'),
+      ('Lumen',  '7668021', 'reserve', 2, 'Замена ДД'),
+      ('Sable',  '7701993', 'reserve', 3, 'Резерв');
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from public.promocodes) then
+    insert into public.promocodes (code, reward, status, expires_at) values
+      ('NOVA2026',   '1 500 алмазов + 10 билетов', 'active',  now() + interval '72 hours'),
+      ('LEGIONGOLD', 'Сундук легенды ×2',           'active',  now() + interval '30 hours'),
+      ('WEEKENDX2',  'x2 опыт на 24 часа',         'expired', now() - interval '10 hours');
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from public.events) then
+    insert into public.events (title, description, starts_at, location) values
+      ('Кланвар vs PHANTOM',   'Сбор за 20 минут до старта в чате. Основа по расписанию КВ.', now() + interval '5 hours 30 minutes', 'Арена кланов'),
+      ('Мировой босс',         'Общий заход в 20:00, не забываем баффы.',                    now() + interval '28 hours',           'Пустошь'),
+      ('Клановая тренировка',  'Разбор тактики и спарринги внутри клана.',                   now() + interval '52 hours',           'Тренировочный зал');
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from public.guides) then
+    insert into public.guides (title, category, content) values
+      ('Как быстро поднять боевую мощь', 'Прокачка',
+       E'1. Каждый день закрывайте ежедневки — это ~40% прироста.\n2. Приоритет снаряжения: оружие → аксессуары → броня.\n3. Не тратьте ресурсы на редкие скины до 50 уровня.\n4. Вступайте в клановые данжи минимум 3 раза в день.'),
+      ('Тактика на кланвар: 5х5', 'Кланвар',
+       E'Основа держит центр, фланги заходят после первой инициации.\nХил не выходит вперёд — держит дистанцию.\nРезерв входит на 40 секунде, если основа потеряла игрока.'),
+      ('Где фармить золото без доната', 'Экономика',
+       E'Ежедневный босс, арена 5 побед, клановый сундук по средам.\nПродавайте лишние материалы на рынке в часы пик (19:00–22:00).'),
+      ('Настройка уведомлений', 'Интерфейс',
+       E'Включите push-уведомления о кланварах в настройках игры.\nОтключите лишние анимации — экономит батарею в длинных сессиях.');
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from public.rules) then
+    insert into public.rules (section, title, content, order_index) values
+      ('Общее',     'Активность',  'Онлайн минимум 3 дня в неделю. Отсутствие дольше 5 дней — предупредить офицера.', 1),
+      ('Общее',     'Уважение',    'Без токсичности, оскорблений и политики в общем чате.',                          2),
+      ('Кланвары',  'Явка',        'Запись на КВ закрывается за 3 часа до старта. Не записался — не в основе.',       3),
+      ('Кланвары',  'Дисциплина',  'Выполняем задачу линии. Смена роли — только через офицера.',                      4),
+      ('Ресурсы',   'Взносы',      'Минимум 30 000 очков клана в неделю. Неделя без взноса — предупреждение.',        5);
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from public.messages) then
+    insert into public.messages (nick, text, source) values
+      ('Vortex', 'Всем привет! КВ в 20:30, сбор в 20:10.',       'web'),
+      ('Kira',   'Буду, беру хила.',                              'tg'),
+      ('Ragnar', 'Танк на месте, проверьте баффы до старта.',     'tg');
+  end if;
+end $$;
+
+-- Готово. Таблицы созданы, RLS включён, Realtime для messages активен.

@@ -1,0 +1,19 @@
+{
+  "name": "nova-legion-telegram-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Telegram ↔ Supabase мост для общего чата клана NOVA LEGION",
+  "type": "module",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js",
+    "dev": "node --watch bot.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4",
+    "grammy": "^1.30.0"
+  }
+}

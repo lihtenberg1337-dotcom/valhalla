@@ -1,0 +1,1847 @@
+/**
+ * ============================================================
+ *  NOVA LEGION — app.js
+ *  Vanilla JS портал клана: 4 вкладки, realtime-чат,
+ *  админ-панель по паролю из config.js.
+ * ============================================================
+ */
+(() => {
+  'use strict';
+
+  /* ============================================================
+   * 0. Конфиг и клиент Supabase
+   * ============================================================ */
+  const CFG = window.CONFIG || {};
+  const hasCreds =
+    typeof CFG.SUPABASE_URL === 'string' &&
+    CFG.SUPABASE_URL.startsWith('https://') &&
+    !CFG.SUPABASE_URL.includes('YOUR-PROJECT') &&
+    typeof CFG.SUPABASE_ANON_KEY === 'string' &&
+    CFG.SUPABASE_ANON_KEY.length > 20 &&
+    !CFG.SUPABASE_ANON_KEY.includes('YOUR-');
+
+  const DEMO = !hasCreds || !window.supabase;
+
+  const sb = DEMO
+    ? null
+    : window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+
+  const TABLES = ['messages', 'members', 'cw_roster', 'promocodes', 'events', 'guides', 'rules', 'punishments'];
+
+  const state = {
+    tab: 'home',
+    clanTab: 'members',
+    search: '',
+    guideCat: 'all',
+    nick: (localStorage.getItem('nl_nick') || '').trim(),
+    role: localStorage.getItem('nl_role') || '',
+    messages: [],
+    punishments: [],
+    members: [],
+    cw: [],
+    promos: [],
+    events: [],
+    guides: [],
+    rules: [],
+    nextEventTs: 0,
+    ticker: null,
+    channel: null,
+    adminOpen: false,
+    adminSection: 'promocodes',
+    loading: true,
+    dbError: '',
+  };
+
+  /* ============================================================
+   * 1. Утилиты
+   * ============================================================ */
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  const esc = (v) =>
+    String(v ?? '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }[c]));
+
+  const plural = (n, one, few, many) => {
+    const a = Math.abs(n) % 100;
+    const b = a % 10;
+    if (a > 10 && a < 20) return many;
+    if (b > 1 && b < 5) return few;
+    if (b === 1) return one;
+    return many;
+  };
+
+  const timeHM = (iso) => {
+    const d = new Date(iso);
+    return isNaN(d) ? '--:--' : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const dateShort = (iso) => {
+    const d = new Date(iso);
+    return isNaN(d) ? '—' : d.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' });
+  };
+
+  const dateFull = (iso) => {
+    const d = new Date(iso);
+    return isNaN(d)
+      ? '—'
+      : d.toLocaleDateString('ru-RU', { weekday: 'short', day: '2-digit', month: 'long' });
+  };
+
+  const nums = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const fmtNum = (v) => nums(v).toLocaleString('ru-RU');
+
+  function icons() {
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      window.lucide.createIcons({ attrs: { 'stroke-width': 1.9 } });
+    }
+  }
+
+  /* ============================================================
+   * 2. Toast / Modal
+   * ============================================================ */
+  const TOAST_ICONS = { success: 'check-circle-2', error: 'alert-circle', info: 'info' };
+
+  function toast(message, type = 'info', ms = 2400) {
+    const host = $('#toasts');
+    if (!host) return;
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.innerHTML = `<i data-lucide="${TOAST_ICONS[type] || 'info'}"></i><span>${esc(message)}</span>`;
+    host.appendChild(el);
+    icons();
+    setTimeout(() => {
+      el.classList.add('out');
+      setTimeout(() => el.remove(), 220);
+    }, ms);
+  }
+
+  function closeModal() {
+    const root = $('#modal-root');
+    if (root) root.innerHTML = '';
+  }
+
+  /**
+   * Открывает bottom-sheet / модальное окно.
+   * @returns {HTMLElement} корневой .sheet
+   */
+  function openSheet({ title, subtitle = '', body = '', iconName = 'sparkles', onMount }) {
+    const root = $('#modal-root');
+    root.innerHTML = `
+      <div class="sheet-backdrop" data-backdrop>
+        <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+          <div class="flex items-start gap-3 px-4 pb-3 pt-4">
+            <div class="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-indigo-400/30 bg-indigo-500/15 text-indigo-200">
+              <i data-lucide="${esc(iconName)}" class="h-4 w-4"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <h2 class="truncate text-[15px] font-bold text-white">${esc(title)}</h2>
+              ${subtitle ? `<p class="mt-0.5 text-[11.5px] leading-snug text-slate-400">${esc(subtitle)}</p>` : ''}
+            </div>
+            <button type="button" class="icon-btn shrink-0" data-close aria-label="Закрыть">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
+          <div class="sheet-body">${body}</div>
+        </div>
+      </div>`;
+    const backdrop = $('[data-backdrop]', root);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+    $$('[data-close]', root).forEach((b) => b.addEventListener('click', closeModal));
+    const sheet = $('.sheet', root);
+    icons();
+    if (typeof onMount === 'function') onMount(sheet);
+    return sheet;
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModal();
+  });
+
+  /* ============================================================
+   * 3. Демо-данные (работают, пока не заданы ключи Supabase)
+   * ============================================================ */
+  function demoData() {
+    const now = Date.now();
+    const inHours = (h) => new Date(now + h * 3600e3).toISOString();
+    return {
+      members: [
+        { id: 'd1', nick: 'Vortex', game_id: '7420193', role: 'Глава', power: 1284000, level: 62 },
+        { id: 'd2', nick: 'Kira', game_id: '7104552', role: 'Офицер', power: 1156000, level: 59 },
+        { id: 'd3', nick: 'Ragnar', game_id: '7390011', role: 'Офицер', power: 1102300, level: 58 },
+        { id: 'd4', nick: 'Nyx', game_id: '7821340', role: 'Участник', power: 964200, level: 55 },
+        { id: 'd5', nick: 'Ghost', game_id: '7551290', role: 'Участник', power: 918700, level: 54 },
+        { id: 'd6', nick: 'Lumen', game_id: '7668021', role: 'Участник', power: 884500, level: 52 },
+        { id: 'd7', nick: 'Sable', game_id: '7701993', role: 'Участник', power: 821000, level: 50 },
+        { id: 'd8', nick: 'Orion', game_id: '7912884', role: 'Участник', power: 790300, level: 49 },
+      ],
+      cw_roster: [
+        { id: 'c1', member_nick: 'Vortex', game_id: '7420193', group_type: 'main', position: 1, task: 'Левый фланг, инициация' },
+        { id: 'c2', member_nick: 'Kira', game_id: '7104552', group_type: 'main', position: 2, task: 'Поддержка / хилы' },
+        { id: 'c3', member_nick: 'Ragnar', game_id: '7390011', group_type: 'main', position: 3, task: 'Танк, держит центр' },
+        { id: 'c4', member_nick: 'Nyx', game_id: '7821340', group_type: 'main', position: 4, task: 'Правый фланг, урон' },
+        { id: 'c5', member_nick: 'Ghost', game_id: '7551290', group_type: 'reserve', position: 1, task: 'Замена танка' },
+        { id: 'c6', member_nick: 'Lumen', game_id: '7668021', group_type: 'reserve', position: 2, task: 'Замена ДД' },
+        { id: 'c7', member_nick: 'Sable', game_id: '7701993', group_type: 'reserve', position: 3, task: 'Резерв' },
+      ],
+      promocodes: [
+        { id: 'p1', code: 'NOVA2026', reward: '1 500 алмазов + 10 билетов', status: 'active', expires_at: inHours(72) },
+        { id: 'p2', code: 'LEGIONGOLD', reward: 'Сундук легенды ×2', status: 'active', expires_at: inHours(30) },
+        { id: 'p3', code: 'WEEKENDX2', reward: 'x2 опыт на 24 часа', status: 'expired', expires_at: inHours(-10) },
+      ],
+      events: [
+        { id: 'e1', title: 'Кланвар vs PHANTOM', description: 'Сбор за 20 минут до старта в чате. Основа по расписанию КВ.', starts_at: inHours(5.5), location: 'Арена кланов' },
+        { id: 'e2', title: 'Мировой босс', description: 'Общий заход в 20:00, не забываем баффы.', starts_at: inHours(28), location: 'Пустошь' },
+        { id: 'e3', title: 'Клановая тренировка', description: 'Разбор тактики и спарринги внутри клана.', starts_at: inHours(52), location: 'Тренировочный зал' },
+      ],
+      guides: [
+        { id: 'g1', title: 'Как быстро поднять боевую мощь', category: 'Прокачка', content: '1. Каждый день закрывайте ежедневки — это ~40% прироста.\n2. Приоритет снаряжения: оружие → аксессуары → броня.\n3. Не тратьте ресурсы на редкие скины до 50 уровня.\n4. Вступайте в клановые данжи минимум 3 раза в день.' },
+        { id: 'g2', title: 'Тактика на кланвар: 5х5', category: 'Кланвар', content: 'Основа держит центр, фланги заходят после первой инициации.\nХил не выходит вперёд — держит дистанцию 6 клеток.\nРезерв входит на 40 секунде, если основа потеряла одного игрока.' },
+        { id: 'g3', title: 'Где фармить золото без доната', category: 'Экономика', content: 'Ежедневный босс, арена 5 побед, клановый сундук по средам.\nПродавайте лишние материалы на рынке в часы пик (19:00–22:00).' },
+        { id: 'g4', title: 'Настройка уведомлений', category: 'Интерфейс', content: 'Включите push-уведомления о кланварах в настройках игры.\nОтключите лишние анимации — экономит батарею в длинных сессиях.' },
+      ],
+      rules: [
+        { id: 'r1', section: 'Общее', title: 'Активность', content: 'Онлайн минимум 3 дня в неделю. Отсутствие дольше 5 дней — предупредить офицера.', order_index: 1 },
+        { id: 'r2', section: 'Общее', title: 'Уважение', content: 'Без токсичности, оскорблений и политики в общем чате.', order_index: 2 },
+        { id: 'r3', section: 'Кланвары', title: 'Явка', content: 'Запись на КВ закрывается за 3 часа до старта. Не записался — не в основе.', order_index: 3 },
+        { id: 'r4', section: 'Кланвары', title: 'Дисциплина', content: 'Выполняем задачу линии. Смена роли — только через офицера.', order_index: 4 },
+        { id: 'r5', section: 'Ресурсы', title: 'Взносы', content: 'Минимум 30 000 очков клана в неделю. Неделя без взноса — предупреждение.', order_index: 5 },
+      ],
+      messages: [
+        { id: 'm1', nick: 'Vortex', text: 'Всем привет! КВ в 20:30, сбор в 20:10.', source: 'web', created_at: new Date(now - 42 * 60e3).toISOString() },
+        { id: 'm2', nick: 'Kira', text: 'Буду, беру хила.', source: 'web', created_at: new Date(now - 39 * 60e3).toISOString() },
+        { id: 'm3', nick: 'Ragnar', text: 'Танк на месте, проверьте баффы до старта.', source: 'web', created_at: new Date(now - 26 * 60e3).toISOString() },
+      ],
+      punishments: [],
+    };
+  }
+
+  /* ============================================================
+   * 4. Загрузка данных
+   * ============================================================ */
+  async function loadAll() {
+    state.loading = true;
+    state.dbError = '';
+    if (DEMO) {
+      const d = demoData();
+      Object.assign(state, {
+        members: d.members,
+        cw: d.cw_roster,
+        promos: d.promocodes,
+        events: d.events,
+        guides: d.guides,
+        rules: d.rules,
+        messages: d.messages,
+        punishments: d.punishments,
+      });
+      state.loading = false;
+      return;
+    }
+
+    const queries = {
+      members: sb.from('members').select('*').order('power', { ascending: false }),
+      cw_roster: sb.from('cw_roster').select('*').order('group_type').order('position'),
+      promocodes: sb.from('promocodes').select('*').order('created_at', { ascending: false }),
+      events: sb.from('events').select('*').order('starts_at', { ascending: true }),
+      guides: sb.from('guides').select('*').order('created_at', { ascending: true }),
+      rules: sb.from('rules').select('*').order('order_index', { ascending: true }),
+      messages: sb.from('messages').select('*').order('created_at', { ascending: false }).limit(80),
+      punishments: sb.from('punishments').select('*').order('created_at', { ascending: false }).limit(200),
+    };
+
+    const keys = Object.keys(queries);
+    const results = await Promise.all(keys.map((k) => queries[k]));
+    const keyMap = { cw_roster: 'cw', promocodes: 'promos' };
+
+    const errors = [];
+    results.forEach((res, i) => {
+      const key = keyMap[keys[i]] || keys[i];
+      if (res.error) {
+        console.warn(`[supabase] ${key}:`, res.error.message);
+        // punishments — опциональная таблица: пока её нет, портал работает без наказаний
+        if (key !== 'punishments') errors.push(res.error.message);
+        return;
+      }
+      state[key] = res.data || [];
+    });
+    state.dbError = errors[0] || '';
+
+    state.messages = (state.messages || []).slice().reverse();
+    state.loading = false;
+  }
+
+  async function reload(table) {
+    if (DEMO) return;
+    const map = {
+      members: 'members',
+      cw_roster: 'cw',
+      promocodes: 'promos',
+      events: 'events',
+      guides: 'guides',
+      rules: 'rules',
+      punishments: 'punishments',
+    };
+    const { data, error } = await sb.from(table).select('*');
+    if (error) {
+      console.warn('[supabase reload]', error.message);
+      toast('Не удалось обновить данные', 'error');
+      return;
+    }
+    const key = map[table];
+    state[key] = data || [];
+  }
+
+  /* ============================================================
+   * 5. Общие HTML-блоки
+   * ============================================================ */
+  function demoBanner() {
+    if (!DEMO) return '';
+    return `
+      <div class="flex items-start gap-2.5 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5">
+        <i data-lucide="plug-zap" class="mt-0.5 h-4 w-4 shrink-0 text-amber-300"></i>
+        <p class="text-[11.5px] leading-relaxed text-amber-100/80">
+          Демо-режим: показаны тестовые данные. Впишите <b class="text-amber-200">SUPABASE_URL</b> и
+          <b class="text-amber-200">SUPABASE_ANON_KEY</b> в <code class="text-amber-200">config.js</code> и выполните <code class="text-amber-200">schema.sql</code>.
+        </p>
+      </div>`;
+  }
+
+  function statusBanner() {
+    if (DEMO) return demoBanner();
+    if (!state.dbError) return '';
+    return `
+      <div class="flex items-start gap-2.5 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-2.5">
+        <i data-lucide="database" class="mt-0.5 h-4 w-4 shrink-0 text-rose-300"></i>
+        <p class="text-[11.5px] leading-relaxed text-rose-100/85">
+          <b class="text-rose-200">Ответ базы:</b> ${esc(String(state.dbError).slice(0, 140))}.<br />
+          Проверьте, что выполнен <code class="text-rose-200">schema.sql</code> и выданы гранты роли anon.
+        </p>
+      </div>`;
+  }
+
+  function roleBadge(role) {
+    const r = String(role || 'Участник');
+    const cls = /глав|lead/i.test(r) ? 'role-head' : /офицер|officer/i.test(r) ? 'role-officer' : 'role-member';
+    return `<span class="badge ${cls}">${esc(r)}</span>`;
+  }
+
+  /* ---------- Функциональные роли (доступ) ---------- */
+  function roleDef(key) {
+    return (CFG.ROLES && CFG.ROLES[key]) || null;
+  }
+
+  function myRole() {
+    return roleDef(state.role);
+  }
+
+  function can(section) {
+    const r = myRole();
+    return !!(r && Array.isArray(r.sections) && r.sections.includes(section));
+  }
+
+  function canCap(cap) {
+    const r = myRole();
+    return !!(r && Array.isArray(r.caps) && r.caps.includes(cap));
+  }
+
+  function roleByCode(code) {
+    const c = String(code || '').trim().toLowerCase();
+    if (!c) return null;
+    if (String(CFG.ADMIN_PASSWORD || '').toLowerCase() === c) return 'dev';
+    const entries = Object.entries(CFG.ROLES || {});
+    for (const [key, def] of entries) {
+      if (String((def && def.code) || '').toLowerCase() === c) return key;
+    }
+    return null;
+  }
+
+  function updateRoleBadge() {
+    const el = $('#role-badge');
+    if (!el) return;
+    const r = myRole();
+    el.className = r ? `badge role-pill role-${state.role}` : 'badge role-pill hidden';
+    el.textContent = r ? r.short || r.label : '';
+    el.title = r ? `Доступ: ${r.label}` : '';
+  }
+
+  function applyPortalHeader() {
+    const name = localStorage.getItem('nl_clan_name') || CFG.CLAN_NAME || 'NOVA LEGION';
+    const status = localStorage.getItem('nl_status') || '';
+    if ($('#clan-name')) $('#clan-name').textContent = name;
+    if ($('#clan-tag')) $('#clan-tag').textContent = status || CFG.CLAN_TAG || '#NVL';
+    document.title = `${name} — портал клана`;
+  }
+
+  /* ---------- Наказания ---------- */
+  function activePunishments(nick) {
+    const key = String(nick || '').trim().toLowerCase();
+    if (!key) return [];
+    const now = Date.now();
+    return (state.punishments || []).filter((p) => {
+      if (String(p.target_nick || '').trim().toLowerCase() !== key) return false;
+      if (p.expires_at && new Date(p.expires_at).getTime() <= now) return false;
+      return true;
+    });
+  }
+
+  function myPenalty(types) {
+    if (!state.nick) return null;
+    return activePunishments(state.nick).find((p) => types.includes(String(p.type))) || null;
+  }
+
+  function penaltyUntil(p) {
+    if (!p || !p.expires_at) return 'бессрочно';
+    const d = new Date(p.expires_at);
+    return isNaN(d) ? 'бессрочно' : `${dateShort(p.expires_at)} ${timeHM(p.expires_at)}`;
+  }
+
+  function emptyState(text, iconName = 'inbox') {
+    return `
+      <div class="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-white/10 px-4 py-8 text-center">
+        <i data-lucide="${esc(iconName)}" class="h-6 w-6 text-slate-600"></i>
+        <p class="text-[12px] text-slate-500">${esc(text)}</p>
+      </div>`;
+  }
+
+  function sectionHead(title, hint = '') {
+    return `
+      <div class="mb-2 flex items-end justify-between gap-3">
+        <h2 class="section-title">${esc(title)}</h2>
+        ${hint ? `<span class="text-[10.5px] font-medium text-slate-500">${esc(hint)}</span>` : ''}
+      </div>`;
+  }
+
+  /* ============================================================
+   * 6. Вкладка «Главная»
+   * ============================================================ */
+  function nextEvent() {
+    const now = Date.now();
+    const list = (state.events || [])
+      .filter((e) => e.starts_at)
+      .map((e) => ({ ...e, ts: new Date(e.starts_at).getTime() }))
+      .filter((e) => !isNaN(e.ts))
+      .sort((a, b) => a.ts - b.ts);
+    return list.find((e) => e.ts >= now) || list[0] || null;
+  }
+
+  function eventCard(ev) {
+    if (!ev) {
+      return `
+        <div class="card">
+          ${sectionHead('Ближайший ивент')}
+          ${emptyState('Пока нет запланированных ивентов', 'calendar-x')}
+        </div>`;
+    }
+    const live = ev.ts - Date.now() <= 0;
+    return `
+      <article class="relative overflow-hidden rounded-2xl border border-indigo-400/25 bg-gradient-to-br from-indigo-600/25 via-slate-900/60 to-slate-900/90 p-4">
+        <div class="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-indigo-500/25 blur-2xl"></div>
+        <div class="relative">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p class="mb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-indigo-300/80">Ближайший ивент</p>
+              <h2 class="text-[17px] font-bold leading-tight text-white">${esc(ev.title || 'Ивент')}</h2>
+            </div>
+            <span class="badge ${live ? 'badge-live' : 'badge-gold'}">${live ? 'идет' : 'скоро'}</span>
+          </div>
+          ${
+            ev.description
+              ? `<p class="mt-1.5 line-clamp-2 text-[12px] leading-relaxed text-slate-300/90">${esc(ev.description)}</p>`
+              : ''
+          }
+          <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+            <span class="inline-flex items-center gap-1"><i data-lucide="calendar" class="h-3.5 w-3.5"></i>${esc(dateFull(ev.starts_at))}</span>
+            <span class="inline-flex items-center gap-1"><i data-lucide="clock" class="h-3.5 w-3.5"></i>${esc(timeHM(ev.starts_at))}</span>
+            ${ev.location ? `<span class="inline-flex items-center gap-1"><i data-lucide="map-pin" class="h-3.5 w-3.5"></i>${esc(ev.location)}</span>` : ''}
+          </div>
+          <div id="countdown" class="mt-3.5 grid grid-cols-4 gap-1.5"></div>
+        </div>
+      </article>`;
+  }
+
+  function renderCountdown() {
+    const host = $('#countdown');
+    if (!host) return;
+    if (!state.nextEventTs) {
+      host.innerHTML = '';
+      return;
+    }
+    let diff = Math.max(0, state.nextEventTs - Date.now());
+    const d = Math.floor(diff / 864e5);
+    const h = Math.floor((diff % 864e5) / 36e5);
+    const m = Math.floor((diff % 36e5) / 6e4);
+    const s = Math.floor((diff % 6e4) / 1e3);
+    const cells = [
+      [d, 'дней'],
+      [h, 'часов'],
+      [m, 'минут'],
+      [s, 'секунд'],
+    ];
+    host.innerHTML = cells
+      .map(
+        ([v, l]) => `
+        <div class="cd-chip">
+          <span class="cd-num">${String(Math.max(0, v)).padStart(2, '0')}</span>
+          <span class="cd-lab">${l}</span>
+        </div>`
+      )
+      .join('');
+    if (diff === 0) {
+      host.innerHTML = `<div class="col-span-4 rounded-lg border border-emerald-400/30 bg-emerald-400/10 py-2 text-center text-[12px] font-semibold text-emerald-300">Ивент начался — заходите в игру!</div>`;
+    }
+  }
+
+  function promoCard(p) {
+    const dead = String(p.status || '').toLowerCase() !== 'active' ||
+      (p.expires_at && new Date(p.expires_at).getTime() < Date.now());
+    return `
+      <article class="promo ${dead ? 'dead' : ''}">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <p class="promo-code">${esc(p.code)}</p>
+            <p class="mt-1 text-[12px] leading-snug text-slate-300">${esc(p.reward || 'Награда уточняется')}</p>
+          </div>
+          <span class="badge ${dead ? 'role-member' : 'badge-gold'}">${dead ? 'неактивен' : 'активен'}</span>
+        </div>
+        ${
+          p.expires_at
+            ? `<p class="mt-2 inline-flex items-center gap-1 text-[10.5px] text-slate-500">
+                 <i data-lucide="hourglass" class="h-3 w-3"></i>до ${esc(dateShort(p.expires_at))} ${esc(timeHM(p.expires_at))}
+               </p>`
+            : ''
+        }
+        <button class="btn-copy" type="button" data-copy="${esc(p.code)}" ${dead ? 'disabled' : ''}>
+          <i data-lucide="copy" class="h-4 w-4"></i>${dead ? 'Недоступен' : 'Скопировать'}
+        </button>
+      </article>`;
+  }
+
+  function renderHome() {
+    const ev = nextEvent();
+    state.nextEventTs = ev ? ev.ts : 0;
+
+    const active = (state.promos || []).filter((p) => {
+      const expired = p.expires_at && new Date(p.expires_at).getTime() < Date.now();
+      return String(p.status || '').toLowerCase() === 'active' && !expired;
+    });
+
+    return `
+      <div class="page-in space-y-4 px-4 pt-4">
+        ${statusBanner()}
+        ${eventCard(ev)}
+
+        <section>
+          ${sectionHead('Промокоды', active.length ? `${active.length} активных` : '')}
+          <div class="space-y-2.5">
+            ${
+              (state.promos || []).length
+                ? state.promos.map(promoCard).join('')
+                : emptyState('Промокодов пока нет', 'ticket')
+            }
+          </div>
+        </section>
+
+        <section>
+          ${sectionHead('Быстрый доступ')}
+          <div class="grid grid-cols-2 gap-2.5">
+            <button class="quick-link" type="button" data-goto="info" data-anchor="guides">
+              <span class="grid h-9 w-9 place-items-center rounded-xl border border-indigo-400/25 bg-indigo-500/15 text-indigo-200">
+                <i data-lucide="book-open" class="h-4 w-4"></i>
+              </span>
+              <span>
+                <span class="block text-[12.5px] font-semibold text-slate-100">Гайды</span>
+                <span class="mt-0.5 block text-[10.5px] text-slate-400">${(state.guides || []).length} ${plural((state.guides || []).length, 'материал', 'материала', 'материалов')}</span>
+              </span>
+            </button>
+            <button class="quick-link" type="button" data-goto="clan" data-sub="rules">
+              <span class="grid h-9 w-9 place-items-center rounded-xl border border-violet-400/25 bg-violet-500/15 text-violet-200">
+                <i data-lucide="scroll-text" class="h-4 w-4"></i>
+              </span>
+              <span>
+                <span class="block text-[12.5px] font-semibold text-slate-100">Правила</span>
+                <span class="mt-0.5 block text-[10.5px] text-slate-400">устав клана</span>
+              </span>
+            </button>
+            <button class="quick-link" type="button" data-goto="clan" data-sub="cw">
+              <span class="grid h-9 w-9 place-items-center rounded-xl border border-emerald-400/25 bg-emerald-500/15 text-emerald-200">
+                <i data-lucide="swords" class="h-4 w-4"></i>
+              </span>
+              <span>
+                <span class="block text-[12.5px] font-semibold text-slate-100">Состав на КВ</span>
+                <span class="mt-0.5 block text-[10.5px] text-slate-400">основа и замена</span>
+              </span>
+            </button>
+            <button class="quick-link" type="button" data-goto="info" data-anchor="schedule">
+              <span class="grid h-9 w-9 place-items-center rounded-xl border border-sky-400/25 bg-sky-500/15 text-sky-200">
+                <i data-lucide="calendar-days" class="h-4 w-4"></i>
+              </span>
+              <span>
+                <span class="block text-[12.5px] font-semibold text-slate-100">Расписание</span>
+                <span class="mt-0.5 block text-[10.5px] text-slate-400">ивенты клана</span>
+              </span>
+            </button>
+          </div>
+        </section>
+      </div>`;
+  }
+
+  /* ============================================================
+   * 7. Вкладка «Клан»
+   * ============================================================ */
+  function memberRow(m) {
+    const initial = String(m.nick || '?').trim().charAt(0).toUpperCase() || '?';
+    return `
+      <li class="member-row">
+        <span class="avatar">${esc(initial)}</span>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5">
+            <p class="truncate text-[13px] font-semibold text-slate-100">${esc(m.nick)}</p>
+            ${roleBadge(m.role)}
+          </div>
+          <p class="mt-0.5 text-[10.5px] text-slate-500">
+            ID ${esc(m.game_id || '—')}
+            <span class="text-slate-700">·</span>
+            ур. ${esc(m.level ?? '—')}
+          </p>
+        </div>
+        <div class="shrink-0 text-right">
+          <p class="font-mono text-[12px] font-bold text-indigo-200">${fmtNum(m.power)}</p>
+          <p class="text-[9px] uppercase tracking-wider text-slate-600">мощь</p>
+        </div>
+      </li>`;
+  }
+
+  function membersList() {
+    const q = state.search.trim().toLowerCase();
+    const rows = (state.members || []).filter(
+      (m) =>
+        !q ||
+        String(m.nick || '').toLowerCase().includes(q) ||
+        String(m.game_id || '').toLowerCase().includes(q) ||
+        String(m.role || '').toLowerCase().includes(q)
+    );
+    if (!rows.length) {
+      return emptyState(q ? 'Никого не нашли по запросу' : 'Состав пока пуст', 'users');
+    }
+    return `<ul class="space-y-1.5">${rows.map(memberRow).join('')}</ul>`;
+  }
+
+  function cwGroup(type, title, hint, iconName, accent) {
+    const rows = (state.cw || [])
+      .filter((r) => String(r.group_type || 'main') === type)
+      .sort((a, b) => nums(a.position) - nums(b.position));
+    return `
+      <section class="mt-4">
+        <div class="mb-2 flex items-center gap-2">
+          <i data-lucide="${iconName}" class="h-4 w-4 ${accent}"></i>
+          <h3 class="text-[13px] font-bold text-slate-100">${esc(title)}</h3>
+          <span class="badge role-member">${rows.length}</span>
+          <span class="ml-auto text-[10px] text-slate-500">${esc(hint)}</span>
+        </div>
+        ${
+          rows.length
+            ? `<ol class="space-y-1.5">${rows
+                .map(
+                  (r) => `
+          <li class="member-row">
+            <span class="avatar">${esc(String(nums(r.position) || '•'))}</span>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[13px] font-semibold text-slate-100">${esc(r.member_nick)}</p>
+              <p class="mt-0.5 truncate text-[10.5px] text-slate-400">${esc(r.task || 'задача не указана')}</p>
+            </div>
+            <span class="shrink-0 font-mono text-[10px] text-slate-500">${esc(r.game_id || '')}</span>
+          </li>`
+                )
+                .join('')}</ol>`
+            : emptyState('Список пуст', 'user-x')
+        }
+      </section>`;
+  }
+
+  function rulesView() {
+    if (!(state.rules || []).length) return emptyState('Устав пока не заполнен', 'scroll-text');
+    const groups = new Map();
+    (state.rules || [])
+      .slice()
+      .sort((a, b) => nums(a.order_index) - nums(b.order_index))
+      .forEach((r) => {
+        const key = r.section || 'Общее';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(r);
+      });
+    return Array.from(groups.entries())
+      .map(
+        ([section, items]) => `
+      <section class="mt-4 first:mt-0">
+        <div class="mb-2 flex items-center gap-2">
+          <i data-lucide="shield-check" class="h-4 w-4 text-indigo-300"></i>
+          <h3 class="text-[13px] font-bold text-slate-100">${esc(section)}</h3>
+        </div>
+        <div class="space-y-2">
+          ${items
+            .map(
+              (r) => `
+            <article class="card">
+              <div class="flex items-start gap-2.5">
+                <span class="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md bg-indigo-500/15 font-mono text-[10px] font-bold text-indigo-300">${esc(r.order_index ?? '•')}</span>
+                <div class="min-w-0">
+                  <p class="text-[12.5px] font-semibold text-slate-100">${esc(r.title || 'Пункт')}</p>
+                  <p class="rule-text mt-1 text-[12px] leading-relaxed text-slate-400">${esc(r.content || '')}</p>
+                </div>
+              </div>
+            </article>`
+            )
+            .join('')}
+        </div>
+      </section>`
+      )
+      .join('');
+  }
+
+  function renderClan() {
+    const tabs = [
+      ['members', 'Состав'],
+      ['cw', 'Состав на КВ'],
+      ['rules', 'Правила'],
+    ];
+    let body = '';
+    if (state.clanTab === 'members') {
+      body = `
+        <div class="relative mt-3">
+          <i data-lucide="search" class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"></i>
+          <input id="member-search" class="inp pl-9" type="search" placeholder="Поиск по нику, ID или роли"
+                 value="${esc(state.search)}" autocomplete="off" />
+        </div>
+        <div id="members-list" class="mt-3">${membersList()}</div>`;
+    } else if (state.clanTab === 'cw') {
+      body = `
+        <div class="mt-3">
+          ${cwGroup('main', 'Основа', 'боевой состав', 'shield', 'text-indigo-300')}
+          ${cwGroup('reserve', 'Замена / Резерв', 'готовы подменить', 'user-round-plus', 'text-amber-300')}
+        </div>`;
+    } else {
+      body = `<div class="mt-3">${rulesView()}</div>`;
+    }
+
+    return `
+      <div class="page-in px-4 pt-4">
+        <div class="seg" id="clan-seg">
+          ${tabs
+            .map(
+              ([key, label]) =>
+                `<button class="seg-btn ${state.clanTab === key ? 'active' : ''}" type="button" data-sub="${key}">${label}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="mt-3">${statusBanner()}</div>
+        ${body}
+      </div>`;
+  }
+
+  /* ============================================================
+   * 8. Вкладка «Чат»
+   * ============================================================ */
+  function messageEl(m) {
+    const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
+    const canDel = canCap('chatmod');
+    return `
+      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'}" data-id="${esc(m.id ?? '')}">
+        <div class="mb-1 flex items-center gap-1.5">
+          <span class="truncate text-[10.5px] font-semibold ${mine ? 'text-indigo-200' : 'text-slate-300'}">${esc(m.nick || 'Гость')}</span>
+          <span class="ml-auto shrink-0 font-mono text-[9px] text-slate-500">${esc(timeHM(m.created_at || Date.now()))}</span>
+          ${canDel ? `<button class="msg-del" type="button" data-msg-del="${esc(String(m.id ?? ''))}" aria-label="Удалить сообщение" title="Удалить"><i data-lucide="trash-2"></i></button>` : ''}
+        </div>
+        <p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${esc(m.text)}</p>
+      </div>`;
+  }
+
+  async function deleteMessage(id) {
+    if (!canCap('chatmod') || !id) return;
+    if (DEMO || String(id).startsWith('local-')) {
+      state.messages = state.messages.filter((m) => String(m.id) !== String(id));
+      render();
+      toast('Сообщение удалено', 'success');
+      return;
+    }
+    if (!confirm('Удалить это сообщение?')) return;
+    const { error } = await sb.from('messages').delete().eq('id', id);
+    if (error) {
+      console.error('[chat delete]', error);
+      toast('Не удалось удалить сообщение', 'error');
+      return;
+    }
+    state.messages = state.messages.filter((m) => String(m.id) !== String(id));
+    toast('Сообщение удалено', 'success');
+    if (state.tab === 'chat') render();
+  }
+
+  function renderChat() {
+    const pen = myPenalty(['mute', 'ban']);
+    const muted = !!pen;
+    return `
+      <div class="page-in flex flex-col px-4 pt-4" style="min-height:calc(100dvh - 8rem)">
+        ${statusBanner()}
+        <div class="mt-3 flex items-center justify-between">
+          <div>
+            <h2 class="section-title">Общий чат</h2>
+            <p class="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-500">
+              <span class="h-1.5 w-1.5 rounded-full ${DEMO ? 'bg-amber-400' : 'bg-emerald-400'}"></span>
+              ${DEMO ? 'локальный режим' : 'общий канал клана'}
+            </p>
+          </div>
+          <span id="chat-count" class="badge role-member">${state.messages.length}</span>
+        </div>
+
+        <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5">
+          ${
+            state.messages.length
+              ? state.messages.map(messageEl).join('')
+              : emptyState('Сообщений пока нет. Напишите первым!', 'messages-square')
+          }
+        </div>
+
+        <form id="chat-form" class="composer mt-3 ${muted ? 'disabled' : ''}" autocomplete="off">
+          <input id="chat-input" type="text"
+                 placeholder="${muted ? 'Отправка сообщений заблокирована' : state.nick ? 'Сообщение как ' + esc(state.nick) : 'Ваше сообщение…'}"
+                 maxlength="600" enterkeyhint="send" aria-label="Сообщение" ${muted ? 'disabled' : ''} />
+          <button class="send-btn" type="submit" aria-label="Отправить" ${muted ? 'disabled' : ''}>
+            <i data-lucide="${muted ? 'lock' : 'send-horizontal'}"></i>
+          </button>
+        </form>
+        ${
+          muted
+            ? `<div class="mt-2 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-rose-100/85">
+                 <b class="text-rose-200">${pen.type === 'ban' ? 'Бан' : 'Мут'}:</b> ${esc(pen.reason || 'без причины')}<br />
+                 До окончания: <b>${esc(penaltyUntil(pen))}</b>
+               </div>`
+            : state.nick
+              ? ''
+              : `<p class="mt-2 text-center text-[10.5px] text-slate-500">Имя не задано — сообщение уйдёт от «Гостя».</p>`
+        }
+      </div>`;
+  }
+
+  function scrollChat() {
+    const box = $('#chat-scroll');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+
+  function appendMessage(m) {
+    const box = $('#chat-scroll');
+    if (!box) return;
+    const empty = $('.border-dashed', box);
+    if (empty) box.innerHTML = '';
+    box.insertAdjacentHTML('beforeend', messageEl(m));
+    icons();
+    scrollChat();
+    const counter = $('#chat-count');
+    if (counter) counter.textContent = state.messages.length;
+  }
+
+  async function sendMessage(text) {
+    const body = String(text || '').trim();
+    if (!body) return;
+    const pen = myPenalty(['mute', 'ban']);
+    if (pen) {
+      toast(`Чат заблокирован до ${penaltyUntil(pen)}: ${pen.reason || 'без причины'}`, 'error', 3600);
+      return;
+    }
+    const nick = state.nick || 'Гость';
+    const payload = { nick, text: body, source: 'web' };
+
+    if (DEMO) {
+      const m = { id: `local-${Date.now()}`, ...payload, created_at: new Date().toISOString() };
+      state.messages.push(m);
+      appendMessage(m);
+      return;
+    }
+
+    const { data, error } = await sb.from('messages').insert(payload).select().single();
+    if (error) {
+      console.error('[chat insert]', error);
+      toast('Не удалось отправить сообщение', 'error');
+      return;
+    }
+    if (data && !state.messages.some((m) => m.id === data.id)) {
+      state.messages.push(data);
+      appendMessage(data);
+    }
+  }
+
+  function subscribeChat() {
+    if (DEMO || !sb || state.channel) return;
+    state.channel = sb
+      .channel('portal-messages')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+        const m = payload.new;
+        if (!m || state.messages.some((x) => x.id === m.id)) return;
+        state.messages.push(m);
+        if (state.messages.length > 200) state.messages.shift();
+        if (state.tab === 'chat') appendMessage(m);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'punishments' }, async () => {
+        await reload('punishments');
+        if (state.tab === 'chat') render();
+      })
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR') console.warn('[realtime] канал недоступен, включите Realtime для messages');
+      });
+  }
+
+  /* ============================================================
+   * 9. Вкладка «Инфо»
+   * ============================================================ */
+  function scheduleView() {
+    const events = (state.events || [])
+      .slice()
+      .sort((a, b) => new Date(a.starts_at || 0) - new Date(b.starts_at || 0));
+    if (!events.length) return emptyState('Расписание пусто', 'calendar-x');
+    return `
+      <ul class="space-y-2">
+        ${events
+          .map((e) => {
+            const past = new Date(e.starts_at).getTime() < Date.now();
+            return `
+            <li class="card flex items-center gap-3 ${past ? 'opacity-55' : ''}">
+              <div class="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-sky-400/25 bg-sky-500/10 text-center">
+                <span class="font-mono text-[11px] font-bold leading-none text-sky-200">${esc(timeHM(e.starts_at))}</span>
+                <span class="mt-0.5 text-[8.5px] uppercase tracking-wide text-sky-300/60">${esc(dateShort(e.starts_at))}</span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-[12.5px] font-semibold text-slate-100">${esc(e.title)}</p>
+                <p class="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-400">${esc(e.description || e.location || '')}</p>
+              </div>
+            </li>`;
+          })
+          .join('')}
+      </ul>`;
+  }
+
+  function guidesView() {
+    const cats = Array.from(new Set((state.guides || []).map((g) => g.category || 'Общее')));
+    const list = (state.guides || []).filter(
+      (g) => state.guideCat === 'all' || (g.category || 'Общее') === state.guideCat
+    );
+    return `
+      <div class="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
+        <button class="admin-chip ${state.guideCat === 'all' ? 'active' : ''}" type="button" data-guide-cat="all">Все</button>
+        ${cats
+          .map(
+            (c) =>
+              `<button class="admin-chip ${state.guideCat === c ? 'active' : ''}" type="button" data-guide-cat="${esc(c)}">${esc(c)}</button>`
+          )
+          .join('')}
+      </div>
+      <div class="mt-2.5 space-y-2">
+        ${
+          list.length
+            ? list
+                .map(
+                  (g) => `
+          <details class="guide">
+            <summary>
+              <span class="min-w-0">
+                <span class="block truncate">${esc(g.title)}</span>
+                <span class="mt-0.5 block text-[10px] font-medium uppercase tracking-wider text-slate-500">${esc(g.category || 'Общее')}</span>
+              </span>
+              <i data-lucide="chevron-down" class="chev h-4 w-4"></i>
+            </summary>
+            <div class="guide-body">${esc(g.content || '')}</div>
+          </details>`
+                )
+                .join('')
+            : emptyState('В этой категории пока нет гайдов', 'book-x')
+        }
+      </div>`;
+  }
+
+  function renderInfo() {
+    return `
+      <div class="page-in space-y-5 px-4 pt-4">
+        ${statusBanner()}
+        <section id="schedule">
+          ${sectionHead('Расписание ивентов', `${(state.events || []).length} событий`)}
+          ${scheduleView()}
+        </section>
+        <section id="guides">
+          ${sectionHead('Гайды', `${(state.guides || []).length} ${plural((state.guides || []).length, 'материал', 'материала', 'материалов')}`)}
+          ${guidesView()}
+        </section>
+      </div>`;
+  }
+
+  /* ============================================================
+   * 10. Роутер и рендер
+   * ============================================================ */
+  const VIEWS = { home: renderHome, clan: renderClan, chat: renderChat, info: renderInfo };
+
+  function banScreen(p) {
+    return `
+      <div class="page-in px-4 pt-6">
+        <div class="card border-rose-400/30 text-center">
+          <div class="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl border border-rose-400/30 bg-rose-500/15 text-rose-200">
+            <i data-lucide="shield-off" class="h-6 w-6"></i>
+          </div>
+          <h2 class="text-[15px] font-bold text-white">Доступ к порталу заблокирован</h2>
+          <p class="mt-2 text-[12px] leading-relaxed text-slate-300">${esc(p.reason || 'Причина не указана')}</p>
+          <p class="mt-2 text-[11px] text-slate-500">До окончания: <b class="text-slate-300">${esc(penaltyUntil(p))}</b></p>
+          <p class="mt-3 text-[10.5px] text-slate-600">Выдан: ${esc(p.issued_by || '—')}</p>
+        </div>
+      </div>`;
+  }
+
+  function render() {
+    const host = $('#view');
+    if (!host) return;
+    const ban = myPenalty(['ban']);
+    if (state.loading) {
+      host.innerHTML = `<div class="flex flex-col items-center gap-3 px-4 py-16">
+           <div class="h-8 w-8 animate-spin rounded-full border-2 border-indigo-500/30 border-t-indigo-400"></div>
+           <p class="text-[12px] text-slate-500">Загружаем данные клана…</p>
+         </div>`;
+    } else if (ban) {
+      host.innerHTML = banScreen(ban);
+    } else {
+      host.innerHTML = VIEWS[state.tab]();
+    }
+
+    $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
+    icons();
+
+    if (state.tab === 'home' && !ban) renderCountdown();
+    if (state.tab === 'chat' && !ban) scrollChat();
+    updateOnline();
+  }
+
+  function startTicker() {
+    clearInterval(state.ticker);
+    state.ticker = setInterval(() => {
+      if (state.tab === 'home' && state.nextEventTs) {
+        if (state.nextEventTs - Date.now() <= 0) {
+          state.nextEventTs = 0;
+          renderCountdown();
+        } else {
+          renderCountdown();
+        }
+      }
+    }, 1000);
+  }
+
+  function switchTab(tab, sub) {
+    if (!VIEWS[tab]) return;
+    state.tab = tab;
+    if (sub) state.clanTab = sub;
+    render();
+  }
+
+  function updateOnline() {
+    const el = $('#online-count');
+    if (!el) return;
+    const cutoff = Date.now() - 30 * 60e3;
+    const nicks = new Set(
+      (state.messages || [])
+        .filter((m) => new Date(m.created_at || 0).getTime() > cutoff)
+        .map((m) => String(m.nick || '').toLowerCase())
+        .filter(Boolean)
+    );
+    if (state.nick) nicks.add(state.nick.toLowerCase());
+    const n = Math.max(1, nicks.size);
+    el.textContent = `${n} ${plural(n, 'онлайн', 'онлайн', 'онлайн')}`;
+  }
+
+  /* ============================================================
+   * 11. Ник игрока
+   * ============================================================ */
+  function askNick() {
+    openSheet({
+      title: 'Игровой ник',
+      subtitle: 'Отображается в чате и сохраняется в этом браузере.',
+      iconName: 'user-round',
+      body: `
+        <form id="nick-form">
+          <label class="fld">
+            <span>Ваш ник в игре</span>
+            <input id="nick-input" class="inp" maxlength="24" placeholder="Например, Vortex"
+                   value="${esc(state.nick)}" autocomplete="off" />
+          </label>
+          <button class="btn-primary" type="submit">Сохранить</button>
+          <button class="btn-ghost" type="button" data-close>Отмена</button>
+        </form>`,
+      onMount(sheet) {
+        const input = $('#nick-input', sheet);
+        input?.focus();
+        $('#nick-form', sheet).addEventListener('submit', (e) => {
+          e.preventDefault();
+          const v = input.value.trim().slice(0, 24);
+          if (!v) {
+            toast('Ник не может быть пустым', 'error');
+            return;
+          }
+          state.nick = v;
+          localStorage.setItem('nl_nick', v);
+          $('#nick-label').textContent = v;
+          closeModal();
+          toast(`Ник сохранён: ${v}`, 'success');
+          if (state.tab === 'chat') render();
+          updateOnline();
+        });
+      },
+    });
+  }
+
+  /* ============================================================
+   * 12. Админ-панель
+   * ============================================================ */
+  const ADMIN_SECTIONS = [
+    ['promocodes', 'Промокоды'],
+    ['events', 'Ивенты'],
+    ['cw_roster', 'КВ'],
+    ['punishments', 'Наказания'],
+    ['members', 'Состав'],
+    ['guides', 'Гайды'],
+    ['rules', 'Правила'],
+    ['chat', 'Чат'],
+    ['dev', 'Тех.'],
+  ];
+
+  const PUNISH_TYPES = { warn: 'Варн', mute: 'Мут', ban: 'Бан' };
+  const PUNISH_BADGE = { warn: 'role-member', mute: 'badge-gold', ban: 'badge-danger' };
+
+  function sectionAllowed(key) {
+    if (key === 'chat') return canCap('chatmod');
+    if (key === 'dev') return can('dev');
+    return can(key);
+  }
+
+  function allowedSections() {
+    return ADMIN_SECTIONS.filter(([key]) => sectionAllowed(key));
+  }
+
+  function adminRows(section) {
+    const settings = {
+      promocodes: { key: 'promos', main: (p) => p.code, sub: (p) => p.reward, table: 'promocodes' },
+      members: { key: 'members', main: (m) => m.nick, sub: (m) => `${m.role || '—'} · ID ${m.game_id || '—'}`, table: 'members' },
+      cw_roster: {
+        key: 'cw',
+        main: (r) => r.member_nick,
+        sub: (r) => `${r.group_type === 'reserve' ? 'Резерв' : 'Основа'} · ${r.task || 'без задачи'}`,
+        table: 'cw_roster',
+      },
+      events: { key: 'events', main: (e) => e.title, sub: (e) => `${dateShort(e.starts_at)} ${timeHM(e.starts_at)}`, table: 'events' },
+      guides: { key: 'guides', main: (g) => g.title, sub: (g) => g.category || 'Общее', table: 'guides' },
+      rules: { key: 'rules', main: (r) => r.title, sub: (r) => r.section || 'Общее', table: 'rules' },
+    }[section];
+
+    const items = state[settings.key] || [];
+    if (!items.length) return emptyState('Список пуст — добавьте первую запись', 'plus-circle');
+
+    return `<div class="mt-3 space-y-1.5">
+      ${items
+        .map(
+          (it) => `
+        <div class="admin-row">
+          <div class="min-w-0">
+            <p class="truncate text-[12px] font-semibold text-slate-100">${esc(settings.main(it) || '—')}</p>
+            <p class="truncate text-[10.5px] text-slate-500">${esc(settings.sub(it) || '')}</p>
+          </div>
+          <button class="icon-btn danger" type="button" title="Удалить"
+                  data-del-table="${esc(settings.table)}" data-del-id="${esc(it.id)}"
+                  data-del-label="${esc(settings.main(it) || '')}">
+            <i data-lucide="trash-2"></i>
+          </button>
+        </div>`
+        )
+        .join('')}
+    </div>`;
+  }
+
+  function adminForm(section) {
+    if (DEMO) {
+      return `<div class="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-amber-100/80">
+        Демо-режим: добавление и удаление работает только после подключения Supabase.
+        Внесите ключи в <code>config.js</code>.
+      </div>`;
+    }
+    const forms = {
+      promocodes: {
+        fields: `
+          <label class="fld col-span-2"><span>Код</span><input name="code" class="inp" required maxlength="32" placeholder="NOVA2026" /></label>
+          <label class="fld col-span-2"><span>Награда</span><input name="reward" class="inp" required placeholder="1 500 алмазов" /></label>
+          <label class="fld"><span>Статус</span>
+            <select name="status" class="inp"><option value="active">Активен</option><option value="expired">Неактивен</option></select>
+          </label>
+          <label class="fld"><span>Истекает</span><input name="expires_at" type="datetime-local" class="inp" /></label>`,
+        submit: 'Добавить промокод',
+      },
+      members: {
+        fields: `
+          <label class="fld"><span>Ник</span><input name="nick" class="inp" required maxlength="24" /></label>
+          <label class="fld"><span>Игровой ID</span><input name="game_id" class="inp" required maxlength="20" /></label>
+          <label class="fld"><span>Звание</span>
+            <select name="role" class="inp"><option>Участник</option><option>Офицер</option><option>Глава</option></select>
+          </label>
+          <label class="fld"><span>Боевая мощь</span><input name="power" type="number" min="0" class="inp" placeholder="850000" /></label>
+          <label class="fld col-span-2"><span>Уровень</span><input name="level" type="number" min="1" max="999" class="inp" placeholder="50" /></label>`,
+        submit: 'Добавить игрока',
+      },
+      cw_roster: {
+        fields: `
+          <label class="fld"><span>Ник</span><input name="member_nick" class="inp" required maxlength="24" /></label>
+          <label class="fld"><span>Игровой ID</span><input name="game_id" class="inp" maxlength="20" /></label>
+          <label class="fld"><span>Группа</span>
+            <select name="group_type" class="inp"><option value="main">Основа</option><option value="reserve">Замена / Резерв</option></select>
+          </label>
+          <label class="fld"><span>Позиция</span><input name="position" type="number" min="1" class="inp" placeholder="1" /></label>
+          <label class="fld col-span-2"><span>Задача / линия</span><input name="task" class="inp" maxlength="120" placeholder="Левый фланг, инициация" /></label>`,
+        submit: 'Добавить в состав КВ',
+      },
+      events: {
+        fields: `
+          <label class="fld col-span-2"><span>Название</span><input name="title" class="inp" required maxlength="80" /></label>
+          <label class="fld col-span-2"><span>Описание</span><input name="description" class="inp" maxlength="200" /></label>
+          <label class="fld"><span>Дата и время</span><input name="starts_at" type="datetime-local" class="inp" required /></label>
+          <label class="fld"><span>Локация</span><input name="location" class="inp" maxlength="60" /></label>`,
+        submit: 'Добавить ивент',
+      },
+      guides: {
+        fields: `
+          <label class="fld col-span-2"><span>Заголовок</span><input name="title" class="inp" required maxlength="100" /></label>
+          <label class="fld col-span-2"><span>Категория</span><input name="category" class="inp" maxlength="40" placeholder="Кланвар" /></label>
+          <label class="fld col-span-2"><span>Текст гайда</span><textarea name="content" class="inp" rows="5" required></textarea></label>`,
+        submit: 'Добавить гайд',
+      },
+      rules: {
+        fields: `
+          <label class="fld"><span>Раздел</span><input name="section" class="inp" maxlength="40" placeholder="Общее" /></label>
+          <label class="fld"><span>Порядок</span><input name="order_index" type="number" min="0" class="inp" placeholder="1" /></label>
+          <label class="fld col-span-2"><span>Заголовок пункта</span><input name="title" class="inp" required maxlength="80" /></label>
+          <label class="fld col-span-2"><span>Текст правила</span><textarea name="content" class="inp" rows="4" required></textarea></label>`,
+        submit: 'Добавить правило',
+      },
+    }[section];
+
+    return `
+      <form id="admin-form" data-section="${section}" class="mt-3 grid grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        ${forms.fields}
+        <button class="btn-primary col-span-2" type="submit">${forms.submit}</button>
+      </form>`;
+  }
+
+  function demoNote() {
+    return `<div class="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-amber-100/80">
+      Демо-режим: изменения живут только в этом браузере. Подключите Supabase для сохранения.
+    </div>`;
+  }
+
+  function punishmentState(p) {
+    if (!p.expires_at) return 'бессрочно';
+    if (new Date(p.expires_at).getTime() <= Date.now()) return 'истекло';
+    return `${dateShort(p.expires_at)} ${timeHM(p.expires_at)}`;
+  }
+
+  function punishRow(p) {
+    return `
+      <div class="admin-row">
+        <div class="min-w-0">
+          <p class="flex items-center gap-1.5 truncate text-[12px] font-semibold text-slate-100">
+            <span class="truncate">${esc(p.target_nick)}</span>
+            <span class="badge ${PUNISH_BADGE[p.type] || 'role-member'}">${esc(PUNISH_TYPES[p.type] || p.type)}</span>
+          </p>
+          <p class="truncate text-[10.5px] text-slate-500">${esc(p.reason || 'без причины')} · ${esc(punishmentState(p))}</p>
+          <p class="truncate text-[10px] text-slate-600">выдал: ${esc(p.issued_by || '—')}</p>
+        </div>
+        <button class="icon-btn danger" type="button" title="Снять наказание" data-punish-del="${esc(String(p.id ?? ''))}">
+          <i data-lucide="x"></i>
+        </button>
+      </div>`;
+  }
+
+  function punishmentsAdminBody() {
+    const list = (state.punishments || [])
+      .slice()
+      .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    return `
+      <form id="punish-form" class="mt-3 grid grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <label class="fld col-span-2"><span>Ник игрока</span><input name="target_nick" class="inp" required maxlength="24" placeholder="Vortex" /></label>
+        <label class="fld"><span>Тип</span>
+          <select name="type" class="inp">
+            <option value="warn">Варн</option>
+            <option value="mute">Мут</option>
+            <option value="ban">Бан</option>
+          </select>
+        </label>
+        <label class="fld"><span>Срок</span>
+          <select name="duration" class="inp">
+            <option value="60">1 час</option>
+            <option value="360">6 часов</option>
+            <option value="1440">24 часа</option>
+            <option value="10080">7 дней</option>
+            <option value="0">Бессрочно</option>
+          </select>
+        </label>
+        <label class="fld col-span-2"><span>Причина</span><input name="reason" class="inp" maxlength="140" placeholder="Спам в чате" /></label>
+        <button class="btn-primary col-span-2" type="submit">Выдать наказание</button>
+      </form>
+      ${DEMO ? demoNote() : ''}
+      <div class="mt-3 space-y-1.5">
+        ${list.length ? list.map(punishRow).join('') : emptyState('Наказаний пока нет', 'gavel')}
+      </div>`;
+  }
+
+  function chatAdminBody() {
+    const list = (state.messages || []).slice(-40).reverse();
+    return `
+      <div class="mt-3 flex items-center justify-between gap-2">
+        <p class="text-[11px] text-slate-500">Всего сообщений: ${state.messages.length}</p>
+        <button class="admin-chip" type="button" data-chat-refresh>Обновить</button>
+      </div>
+      <div class="mt-2 space-y-1.5">
+        ${
+          list.length
+            ? list
+                .map(
+                  (m) => `
+          <div class="admin-row">
+            <div class="min-w-0">
+              <p class="truncate text-[12px] font-semibold text-slate-100">${esc(m.nick || 'Гость')}
+                <span class="text-[10px] font-normal text-slate-500">${esc(timeHM(m.created_at))}</span>
+              </p>
+              <p class="truncate text-[10.5px] text-slate-500">${esc(m.text)}</p>
+            </div>
+            <button class="icon-btn danger" type="button" title="Удалить" data-msg-del="${esc(String(m.id ?? ''))}">
+              <i data-lucide="trash-2"></i>
+            </button>
+          </div>`
+                )
+                .join('')
+            : emptyState('Сообщений нет', 'messages-square')
+        }
+      </div>`;
+  }
+
+  function devAdminBody() {
+    const portalName = localStorage.getItem('nl_clan_name') || CFG.CLAN_NAME || 'NOVA LEGION';
+    const status = localStorage.getItem('nl_status') || '';
+    const log = (state.punishments || [])
+      .slice()
+      .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    return `
+      <form id="dev-portal-form" class="mt-3 grid grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <label class="fld col-span-2"><span>Название портала</span><input name="clan_name" class="inp" maxlength="24" value="${esc(portalName)}" /></label>
+        <label class="fld col-span-2"><span>Статус в шапке</span><input name="status" class="inp" maxlength="40" placeholder="набор открыт" value="${esc(status)}" /></label>
+        <button class="btn-primary col-span-2" type="submit">Сохранить</button>
+      </form>
+      <div class="mt-3 grid grid-cols-2 gap-2">
+        <button class="admin-chip" type="button" data-chat-demo>Демо-сообщения</button>
+        <button class="admin-chip" type="button" data-chat-clear>Очистить чат</button>
+      </div>
+      <div class="mt-4">
+        <p class="section-title mb-2">Лог наказаний</p>
+        <div class="space-y-1.5">
+          ${log.length ? log.map(punishRow).join('') : emptyState('Лог пуст', 'gavel')}
+        </div>
+      </div>`;
+  }
+
+  function renderAdminBody(root) {
+    if (!root) return;
+    const allowed = allowedSections();
+    const role = myRole();
+    if (!role || !allowed.length) {
+      root.innerHTML = `<div class="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-3 text-[12px] leading-relaxed text-rose-100/85">
+        У вашей роли нет прав на управление. Войдите с кодом доступа роли из config.js.
+      </div>`;
+      return;
+    }
+    if (!allowed.some(([key]) => key === state.adminSection)) state.adminSection = allowed[0][0];
+
+    let body = '';
+    if (state.adminSection === 'punishments') body = punishmentsAdminBody();
+    else if (state.adminSection === 'chat') body = chatAdminBody();
+    else if (state.adminSection === 'dev') body = devAdminBody();
+    else body = `${adminRows(state.adminSection)}${adminForm(state.adminSection)}`;
+
+    root.innerHTML = `
+      <div class="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
+        ${allowed
+          .map(
+            ([key, label]) =>
+              `<button class="admin-chip ${state.adminSection === key ? 'active' : ''}" type="button" data-admin-sec="${key}">${label}</button>`
+          )
+          .join('')}
+      </div>
+      ${body}
+      <div class="mt-4 border-t border-white/10 pt-3">
+        <p class="mb-2 text-[10.5px] text-slate-500">Вы вошли как <b class="text-slate-300">${esc(role.label)}</b>.</p>
+        <button class="btn-ghost" type="button" data-role-exit>Выйти из роли</button>
+      </div>`;
+    icons();
+    bindAdminBody();
+  }
+
+  function readForm(form) {
+    const data = {};
+    new FormData(form).forEach((v, k) => {
+      const val = String(v).trim();
+      data[k] = val === '' ? null : val;
+    });
+    return data;
+  }
+
+  function normalizePayload(section, data) {
+    if (section === 'promocodes' && data.expires_at) data.expires_at = new Date(data.expires_at).toISOString();
+    if (section === 'events' && data.starts_at) data.starts_at = new Date(data.starts_at).toISOString();
+    if (section === 'members') {
+      data.power = nums(data.power) || null;
+      data.level = nums(data.level) || null;
+    }
+    if (section === 'cw_roster') {
+      data.position = nums(data.position) || 1;
+    }
+    if (section === 'rules') data.order_index = nums(data.order_index) || 0;
+    return data;
+  }
+
+  async function saveAdminEntry(section, data) {
+    if (DEMO) {
+      toast('Подключите Supabase, чтобы сохранять данные', 'error');
+      return false;
+    }
+    const { error } = await sb.from(section).insert(data);
+    if (error) {
+      console.error('[admin insert]', error);
+      toast(error.message || 'Ошибка сохранения', 'error', 3200);
+      return false;
+    }
+    await reload(section === 'cw_roster' ? 'cw_roster' : section);
+    return true;
+  }
+
+  async function deleteEntry(table, id, label) {
+    if (DEMO) {
+      toast('Демо-режим: удаление недоступно', 'error');
+      return;
+    }
+    if (!confirm(`Удалить «${label || 'запись'}»?`)) return;
+    const { error } = await sb.from(table).delete().eq('id', id);
+    if (error) {
+      console.error('[admin delete]', error);
+      toast('Не удалось удалить', 'error');
+      return;
+    }
+    await reload(table);
+    toast('Удалено', 'success');
+    onDataChanged();
+    const body = $('#admin-body');
+    renderAdminBody(body);
+  }
+
+  function bindAdminBody() {
+    const body = $('#admin-body');
+    if (!body) return;
+
+    $$('[data-admin-sec]', body).forEach((b) =>
+      b.addEventListener('click', () => {
+        state.adminSection = b.dataset.adminSec;
+        renderAdminBody(body);
+      })
+    );
+
+    $$('[data-del-id]', body).forEach((b) =>
+      b.addEventListener('click', () => deleteEntry(b.dataset.delTable, b.dataset.delId, b.dataset.delLabel))
+    );
+
+    const form = $('#admin-form', body);
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const section = form.dataset.section;
+        const btn = $('button[type="submit"]', form);
+        btn.disabled = true;
+        btn.textContent = 'Сохраняем…';
+        const ok = await saveAdminEntry(section, normalizePayload(section, readForm(form)));
+        btn.disabled = false;
+        btn.textContent = 'Добавлено';
+        if (ok) {
+          toast('Запись добавлена', 'success');
+          form.reset();
+          onDataChanged();
+          renderAdminBody(body);
+        } else {
+          btn.textContent = 'Повторить';
+        }
+      });
+    }
+
+    const punishForm = $('#punish-form', body);
+    if (punishForm) {
+      punishForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = $('button[type="submit"]', punishForm);
+        btn.disabled = true;
+        btn.textContent = 'Сохраняем…';
+        const ok = await savePunishment(readForm(punishForm));
+        btn.disabled = false;
+        btn.textContent = 'Выдать наказание';
+        if (ok) {
+          toast('Наказание выдано', 'success');
+          punishForm.reset();
+          renderAdminBody(body);
+          if (state.tab === 'chat') render();
+        }
+      });
+    }
+
+    $$('[data-punish-del]', body).forEach((b) =>
+      b.addEventListener('click', () => removePunishment(b.dataset.punishDel))
+    );
+
+    $$('[data-msg-del]', body).forEach((b) =>
+      b.addEventListener('click', async () => {
+        await deleteMessage(b.dataset.msgDel);
+        if (state.adminSection === 'chat') renderAdminBody(body);
+      })
+    );
+
+    $('[data-chat-refresh]', body)?.addEventListener('click', async () => {
+      await refreshMessages();
+      renderAdminBody(body);
+    });
+    $('[data-chat-clear]', body)?.addEventListener('click', clearChat);
+    $('[data-chat-demo]', body)?.addEventListener('click', seedDemoMessages);
+    $('[data-role-exit]', body)?.addEventListener('click', exitRole);
+
+    const devForm = $('#dev-portal-form', body);
+    if (devForm) {
+      devForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const data = readForm(devForm);
+        if (data.clan_name) localStorage.setItem('nl_clan_name', data.clan_name);
+        else localStorage.removeItem('nl_clan_name');
+        if (data.status) localStorage.setItem('nl_status', data.status);
+        else localStorage.removeItem('nl_status');
+        applyPortalHeader();
+        toast('Настройки портала сохранены', 'success');
+        render();
+      });
+    }
+  }
+
+  async function savePunishment(data) {
+    const nick = String((data && data.target_nick) || '').trim();
+    if (!nick) return false;
+    if (state.nick && nick.toLowerCase() === state.nick.toLowerCase()) {
+      toast('Нельзя наказать самого себя', 'error');
+      return false;
+    }
+    const minutes = nums(data.duration);
+    const row = {
+      target_nick: nick,
+      type: data.type || 'warn',
+      reason: data.reason || null,
+      issued_by: state.nick || (myRole() ? myRole().label : 'админ'),
+      expires_at: minutes > 0 ? new Date(Date.now() + minutes * 60e3).toISOString() : null,
+    };
+    if (DEMO) {
+      state.punishments.unshift({ id: `local-${Date.now()}`, created_at: new Date().toISOString(), ...row });
+      return true;
+    }
+    const { error } = await sb.from('punishments').insert(row);
+    if (error) {
+      console.error('[punish insert]', error);
+      toast(error.message || 'Не удалось сохранить наказание', 'error', 3200);
+      return false;
+    }
+    await reload('punishments');
+    return true;
+  }
+
+  async function removePunishment(id) {
+    if (!id) return;
+    if (DEMO || String(id).startsWith('local-')) {
+      state.punishments = (state.punishments || []).filter((p) => String(p.id) !== String(id));
+    } else {
+      const { error } = await sb.from('punishments').delete().eq('id', id);
+      if (error) {
+        console.error('[punish delete]', error);
+        toast('Не удалось снять наказание', 'error');
+        return;
+      }
+      await reload('punishments');
+    }
+    toast('Наказание снято', 'success');
+    renderAdminBody($('#admin-body'));
+    if (state.tab === 'chat') render();
+  }
+
+  async function refreshMessages() {
+    if (DEMO) return;
+    const { data } = await sb.from('messages').select('*').order('created_at', { ascending: false }).limit(80);
+    if (data) state.messages = data.slice().reverse();
+  }
+
+  async function clearChat() {
+    if (!can('dev')) return;
+    if (!confirm('Удалить все сообщения чата?')) return;
+    if (DEMO) {
+      state.messages = [];
+    } else {
+      const { error } = await sb.from('messages').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+      if (error) {
+        console.error('[chat clear]', error);
+        toast('Не удалось очистить чат', 'error');
+        return;
+      }
+      state.messages = [];
+    }
+    toast('Чат очищен', 'success');
+    renderAdminBody($('#admin-body'));
+    if (state.tab === 'chat') render();
+  }
+
+  async function seedDemoMessages() {
+    if (!can('dev')) return;
+    const rows = [
+      { nick: 'Vortex', text: 'Всем привет! КВ в 20:30, сбор в 20:10.', source: 'web' },
+      { nick: 'Kira', text: 'Буду, беру хила.', source: 'web' },
+      { nick: 'Ragnar', text: 'Танк на месте, проверьте баффы до старта.', source: 'web' },
+    ];
+    if (DEMO) {
+      rows.forEach((r, i) =>
+        state.messages.push({ id: `local-${Date.now()}-${i}`, ...r, created_at: new Date().toISOString() })
+      );
+    } else {
+      const { error } = await sb.from('messages').insert(rows);
+      if (error) {
+        console.error('[chat demo]', error);
+        toast('Не удалось добавить сообщения', 'error');
+        return;
+      }
+      await refreshMessages();
+    }
+    toast('Демо-сообщения добавлены', 'success');
+    renderAdminBody($('#admin-body'));
+    if (state.tab === 'chat') render();
+  }
+
+  function exitRole() {
+    state.role = '';
+    localStorage.removeItem('nl_role');
+    updateRoleBadge();
+    closeModal();
+    toast('Роль сброшена', 'info');
+    render();
+  }
+
+  function onDataChanged() {
+    if (state.tab === 'home') render();
+    if (state.tab === 'clan') render();
+    if (state.tab === 'info') render();
+  }
+
+  function openAdmin() {
+    if (state.role && myRole()) {
+      openAdminPanel();
+      return;
+    }
+    openSheet({
+      title: 'Код доступа',
+      subtitle: 'Введите код роли из config.js (ROLES). Роль сохранится в этом браузере.',
+      iconName: 'shield',
+      body: `
+        <form id="admin-login">
+          <label class="fld">
+            <span>Код доступа</span>
+            <input id="admin-pass" type="password" class="inp" required autocomplete="off" placeholder="••••••••" />
+          </label>
+          <button class="btn-primary" type="submit">Войти</button>
+          <button class="btn-ghost" type="button" data-close>Отмена</button>
+        </form>`,
+      onMount(sheet) {
+        const form = $('#admin-login', sheet);
+        const input = $('#admin-pass', sheet);
+        input.focus();
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const role = roleByCode(input.value);
+          if (role) {
+            state.role = role;
+            localStorage.setItem('nl_role', role);
+            updateRoleBadge();
+            closeModal();
+            toast(`Роль: ${roleDef(role).label}`, 'success');
+            openAdminPanel();
+            if (state.tab === 'chat') render();
+          } else {
+            form.classList.add('shake');
+            input.value = '';
+            toast('Неверный код доступа', 'error');
+            setTimeout(() => form.classList.remove('shake'), 450);
+          }
+        });
+      },
+    });
+  }
+
+  function openAdminPanel() {
+    const role = myRole();
+    if (!role) {
+      state.role = '';
+      localStorage.removeItem('nl_role');
+      updateRoleBadge();
+      toast('Сначала введите код доступа', 'error');
+      return;
+    }
+    state.adminOpen = true;
+    const first = allowedSections()[0];
+    if (first && !eitherAllowed(state.adminSection)) state.adminSection = first[0];
+    openSheet({
+      title: 'Управление кланом',
+      subtitle: `Роль: ${role.label} · доступны только ваши разделы.`,
+      iconName: 'settings-2',
+      body: `<div id="admin-body"></div>`,
+      onMount(sheet) {
+        renderAdminBody($('#admin-body', sheet));
+      },
+    });
+  }
+
+  function eitherAllowed(key) {
+    return allowedSections().some(([k]) => k === key);
+  }
+
+  /* ============================================================
+   * 13. Копирование
+   * ============================================================ */
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      toast(`«${text}» скопирован`, 'success');
+    } catch (err) {
+      console.warn(err);
+      toast('Браузер не разрешил копирование', 'error');
+    }
+  }
+
+  /* ============================================================
+   * 14. Делегирование событий
+   * ============================================================ */
+  function bindGlobal() {
+    $$('.tab-btn').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        if (state.tab === btn.dataset.tab) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        switchTab(btn.dataset.tab);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      })
+    );
+
+    $('#nick-btn')?.addEventListener('click', askNick);
+    $('#admin-btn')?.addEventListener('click', openAdmin);
+
+    // Делегирование кликов внутри view
+    $('#view')?.addEventListener('click', (e) => {
+      const delMsg = e.target.closest('[data-msg-del]');
+      if (delMsg) {
+        deleteMessage(delMsg.dataset.msgDel);
+        return;
+      }
+      const copyBtn = e.target.closest('[data-copy]');
+      if (copyBtn) {
+        copyText(copyBtn.dataset.copy);
+        return;
+      }
+      const goto = e.target.closest('[data-goto]');
+      if (goto) {
+        switchTab(goto.dataset.goto, goto.dataset.sub);
+        const anchor = goto.dataset.anchor;
+        if (anchor) {
+          requestAnimationFrame(() => {
+            document.getElementById(anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        }
+        return;
+      }
+      const sub = e.target.closest('#clan-seg [data-sub]');
+      if (sub) {
+        state.clanTab = sub.dataset.sub;
+        render();
+        return;
+      }
+      const cat = e.target.closest('[data-guide-cat]');
+      if (cat) {
+        state.guideCat = cat.dataset.guideCat;
+        render();
+      }
+    });
+
+    // Живой поиск
+    $('#view')?.addEventListener('input', (e) => {
+      if (e.target.id !== 'member-search') return;
+      state.search = e.target.value;
+      const list = $('#members-list');
+      if (list) {
+        list.innerHTML = membersList();
+        icons();
+      }
+    });
+
+    // Отправка сообщения
+    $('#view')?.addEventListener('submit', (e) => {
+      if (e.target.id !== 'chat-form') return;
+      e.preventDefault();
+      const input = $('#chat-input');
+      if (!input) return;
+      const val = input.value;
+      input.value = '';
+      sendMessage(val);
+    });
+  }
+
+  /* ============================================================
+   * 15. Старт
+   * ============================================================ */
+  async function init() {
+    applyPortalHeader();
+    $('#nick-label').textContent = state.nick || 'Ник';
+    updateRoleBadge();
+
+    bindGlobal();
+    icons();
+
+    await loadAll();
+    render();
+    startTicker();
+    subscribeChat();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
