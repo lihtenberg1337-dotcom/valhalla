@@ -668,6 +668,15 @@ body::before {
   color: #e0e7ff;
 }
 
+.admin-chip.danger {
+  border-color: rgba(248, 113, 113, 0.35);
+  color: #fecdd3;
+}
+
+.admin-chip.danger:hover {
+  background: rgba(244, 63, 94, 0.14);
+}
+
 /* ---------- Modal / sheet ---------- */
 .sheet-backdrop {
   position: fixed;

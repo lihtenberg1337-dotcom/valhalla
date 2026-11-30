@@ -135,6 +135,18 @@ create table if not exists public.punishments (
   created_at   timestamptz not null default now()
 );
 
+-- Настройки портала: key/value (сейчас — только auth_epoch).
+create table if not exists public.app_settings (
+  key        text primary key,
+  value      text not null,
+  updated_at timestamptz not null default now()
+);
+
+-- Эпоха авторизации: увеличивается кнопкой «Разлогинить всех игроков».
+insert into public.app_settings (key, value)
+values ('auth_epoch', '2')
+on conflict (key) do nothing;
+
 -- ---------------------------------------------------------------------
 -- 2. ИНДЕКСЫ
 -- ---------------------------------------------------------------------
@@ -163,6 +175,7 @@ alter table public.guides     enable row level security;
 alter table public.rules      enable row level security;
 alter table public.messages   enable row level security;
 alter table public.punishments enable row level security;
+alter table public.app_settings enable row level security;
 
 -- Чтение
 drop policy if exists "public read members"    on public.members;
@@ -182,6 +195,12 @@ create policy "public read guides"     on public.guides     for select using (tr
 create policy "public read rules"      on public.rules      for select using (true);
 create policy "public read messages"   on public.messages   for select using (true);
 create policy "public read punishments" on public.punishments for select using (true);
+
+-- Настройки портала: читают все, сбрасывает эпоху Разраб из админки.
+drop policy if exists "public read app_settings"  on public.app_settings;
+drop policy if exists "public write app_settings" on public.app_settings;
+create policy "public read app_settings"  on public.app_settings for select using (true);
+create policy "public write app_settings" on public.app_settings for all using (true) with check (true);
 
 -- Запись в чат (сайт и Telegram-бот)
 drop policy if exists "public insert messages" on public.messages;
@@ -232,6 +251,7 @@ alter default privileges in schema public
 
 alter table public.messages replica identity full;
 alter table public.punishments replica identity full;
+alter table public.app_settings replica identity full;
 
 do $$
 begin
@@ -244,6 +264,14 @@ end $$;
 do $$
 begin
   alter publication supabase_realtime add table public.punishments;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.app_settings;
 exception
   when duplicate_object then null;
   when undefined_object then null;

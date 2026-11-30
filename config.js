@@ -12,7 +12,7 @@
 window.CONFIG = {
   // Версия сборки: при изменении обновите также VERSION в инлайн-скрипте index.html
   // и параметры ?v= у style.css / config.js / app.js.
-  APP_VERSION: '1.0.6',
+  APP_VERSION: '1.0.7',
 
   // Project URL, например https://abcdefgh.supabase.co
   SUPABASE_URL: 'https://cbcjgakdxbrfskncjdpy.supabase.co',
@@ -22,6 +22,9 @@ window.CONFIG = {
 
   // Мастер-код, который открывает роль «Разраб» (dev).
   ADMIN_PASSWORD: 'clan2026',
+
+  // Эпоха авторизации: сессии, созданные до её смены, принудительно разлогиниваются.
+  AUTH_EPOCH: '2',
 
   /**
    * Пароль есть только у роли «Разраб» (code ниже).

@@ -49,6 +49,7 @@
     nextEventTs: 0,
     ticker: null,
     channel: null,
+    epochChannel: null,
     adminOpen: false,
     adminSection: 'promocodes',
     loading: true,
@@ -111,6 +112,112 @@
     return Array.from(new Uint8Array(digest))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
+  }
+
+  /* ---------- Эпоха авторизации ---------- */
+  const AUTH_EPOCH_KEY = 'nl_auth_epoch';
+
+  function epochNum(v) {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function epochBase() {
+    return epochNum(CFG.AUTH_EPOCH) || 1;
+  }
+
+  /**
+   * Сессии до введения паролей (и после смены эпохи) недействительны:
+   * выкидываем на #gate и фиксируем актуальную эпоху в localStorage.
+   */
+  function guardAuthEpoch() {
+    const local = epochNum(localStorage.getItem(AUTH_EPOCH_KEY));
+    if (local && local >= epochBase()) return false;
+    resetSession();
+    localStorage.setItem(AUTH_EPOCH_KEY, String(epochBase()));
+    return true;
+  }
+
+  async function syncAuthEpoch({ kick = true } = {}) {
+    if (DEMO || !sb) return;
+    let remote = 0;
+    try {
+      const { data, error } = await sb
+        .from('app_settings')
+        .select('value')
+        .eq('key', 'auth_epoch')
+        .limit(1);
+      if (error) {
+        console.warn('[auth epoch]', error.message);
+        return;
+      }
+      remote = epochNum(data && data[0] && data[0].value);
+    } catch (e) {
+      console.warn('[auth epoch]', e);
+      return;
+    }
+    if (!remote) return;
+    const local = epochNum(localStorage.getItem(AUTH_EPOCH_KEY));
+    if (remote <= local) return;
+    if (!kick || !state.authed) {
+      localStorage.setItem(AUTH_EPOCH_KEY, String(remote));
+      return;
+    }
+    forceLogoutByEpoch(remote);
+  }
+
+  function forceLogoutByEpoch(remote) {
+    localStorage.setItem(AUTH_EPOCH_KEY, String(remote));
+    if (!state.authed) return;
+    resetSession();
+    const nickField = $('#gate-nick');
+    if (nickField) nickField.value = '';
+    closeModal();
+    showGate();
+    toast('Сессия завершена администратором — войдите заново', 'info', 4800);
+  }
+
+  async function bumpAuthEpoch() {
+    if (state.role !== 'dev') return;
+    if (!window.confirm('Разлогинить всех игроков? Всем придётся войти заново.')) return;
+    if (DEMO) {
+      localStorage.setItem(AUTH_EPOCH_KEY, String(epochBase() + 1));
+      toast('Все игроки разлогинены (демо)', 'success');
+      return;
+    }
+    const { data: cur, error: readErr } = await sb
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'auth_epoch')
+      .limit(1);
+    if (readErr) {
+      console.error('[auth epoch read]', readErr);
+      toast(
+        `Не удалось прочитать эпоху: ${readErr.message}. Выполните в Supabase SQL таблицу app_settings из schema.sql.`,
+        'error',
+        9000
+      );
+      return;
+    }
+    const remote = epochNum(cur && cur[0] && cur[0].value);
+    const local = epochNum(localStorage.getItem(AUTH_EPOCH_KEY));
+    const next = String(Math.max(remote, local, epochBase()) + 1);
+    const { data: saved, error } = await sb
+      .from('app_settings')
+      .upsert({ key: 'auth_epoch', value: next, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+      .select('key');
+    if (error) {
+      console.error('[auth epoch write]', error);
+      toast(`Не удалось разлогинить игроков: ${error.message}`, 'error', 9000);
+      return;
+    }
+    if (!saved || !saved.length) {
+      toast('Supabase не сохранил эпоху: RLS блокирует запись в app_settings.', 'error', 7000);
+      return;
+    }
+    // Свой браузер не выкидываем — эпоха уже актуальная.
+    localStorage.setItem(AUTH_EPOCH_KEY, next);
+    toast('Все игроки разлогинены: их вернёт на экран входа', 'success', 4800);
   }
 
   function icons() {
@@ -939,6 +1046,23 @@
       });
   }
 
+  function subscribeAuthEpoch() {
+    if (DEMO || !sb || state.epochChannel) return;
+    state.epochChannel = sb
+      .channel('portal-auth-epoch')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_settings' }, (payload) => {
+        const remote = epochNum(payload && payload.new && payload.new.value);
+        if (!remote) return;
+        if (remote <= epochNum(localStorage.getItem(AUTH_EPOCH_KEY))) return;
+        forceLogoutByEpoch(remote);
+      })
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR') {
+          console.warn('[realtime] канал auth_epoch недоступен: включите Realtime для app_settings');
+        }
+      });
+  }
+
   /* ============================================================
    * 9. Вкладка «Инфо»
    * ============================================================ */
@@ -1491,8 +1615,9 @@
         <label class="fld col-span-2"><span>Статус в шапке</span><input name="status" class="inp" maxlength="40" placeholder="набор открыт" value="${esc(status)}" /></label>
         <button class="btn-primary col-span-2" type="submit">Сохранить</button>
       </form>
-      <div class="mt-3">
+      <div class="mt-3 flex flex-wrap gap-2">
         <button class="admin-chip" type="button" data-chat-clear>Очистить чат</button>
+        <button class="admin-chip danger" type="button" data-auth-reset>Разлогинить всех игроков</button>
       </div>
       <div class="mt-4">
         <p class="section-title mb-2">Лог наказаний</p>
@@ -1680,6 +1805,7 @@
       renderAdminBody(body);
     });
     $('[data-chat-clear]', body)?.addEventListener('click', clearChat);
+    $('[data-auth-reset]', body)?.addEventListener('click', bumpAuthEpoch);
     $('[data-role-exit]', body)?.addEventListener('click', exitRole);
 
     const devForm = $('#dev-portal-form', body);
@@ -2129,11 +2255,14 @@
    * ============================================================ */
   async function startPortal() {
     restoreUi();
+    await syncAuthEpoch();
+    if (!state.authed) return;
     await loadAll();
     render();
     restoreScroll();
     startTicker();
     subscribeChat();
+    subscribeAuthEpoch();
     refreshUnread();
     persistUi();
   }
@@ -2252,6 +2381,7 @@
       localStorage.removeItem('nl_game_id');
       localStorage.setItem('nl_access', '1');
       state.authed = true;
+      await syncAuthEpoch({ kick: false });
 
       unlockPortal();
       if (passInput) passInput.value = '';
@@ -2273,10 +2403,14 @@
     }
   }
 
-  function logout() {
+  function resetSession() {
     if (state.channel) {
       try { state.channel.unsubscribe(); } catch (e) { /* ignore */ }
       state.channel = null;
+    }
+    if (state.epochChannel) {
+      try { state.epochChannel.unsubscribe(); } catch (e) { /* ignore */ }
+      state.epochChannel = null;
     }
     if (state.ticker) {
       clearInterval(state.ticker);
@@ -2287,9 +2421,7 @@
     state.nick = '';
     state.messages = [];
     state.unread = 0;
-    localStorage.removeItem('nl_access');
-    localStorage.removeItem('nl_nick');
-    localStorage.removeItem('nl_role');
+    ['nl_access', 'nl_nick', 'nl_role', 'nl_game_id'].forEach((k) => localStorage.removeItem(k));
     updateRoleBadge();
     updateUnreadBadge();
     const label = $('#nick-label');
@@ -2299,6 +2431,10 @@
       passField.value = '';
       passField.type = 'password';
     }
+  }
+
+  function logout() {
+    resetSession();
     const nickField = $('#gate-nick');
     if (nickField) nickField.value = '';
     closeModal();
@@ -2307,6 +2443,7 @@
   }
 
   async function init() {
+    const epochReset = guardAuthEpoch();
     applyPortalHeader();
     $('#nick-label').textContent = state.nick || 'Ник';
     $('#gate-nick')?.addEventListener('input', () => $('#gate-error')?.classList.add('hidden'));
@@ -2337,7 +2474,7 @@
       signIn(e);
     });
 
-    if (!state.authed) {
+    if (epochReset || !state.authed) {
       showGate();
       return;
     }
