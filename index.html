@@ -43,7 +43,7 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- ================= Вход по клановому паролю ================= -->
+  <!-- ================= Вход по игровому нику ================= -->
   <div id="gate" class="gate">
     <div class="gate-card w-full max-w-sm mx-auto">
       <div class="flex flex-col items-center text-center">
@@ -52,7 +52,7 @@
         </div>
         <h1 id="gate-name" class="mt-4 text-[22px] font-extrabold leading-tight text-white">Valhalla</h1>
         <p class="mt-1 text-[11.5px] leading-snug text-slate-400">
-          Закрытый портал клана. Вход по общему клановому паролю.
+          Вход по игровому нику, без пароля.
         </p>
       </div>
 
@@ -61,15 +61,6 @@
           <span>Игровой ник</span>
           <input id="gate-nick" class="inp" type="text" maxlength="24" required placeholder="Например, Vortex" />
         </label>
-        <label class="fld">
-          <span>Игровой ID (необязательно)</span>
-          <input id="gate-id" class="inp" type="text" inputmode="numeric" maxlength="20" placeholder="7420193" />
-        </label>
-        <label class="fld">
-          <span>Клановый пароль</span>
-          <input id="gate-pass" class="inp" type="password" required placeholder="••••••••" />
-        </label>
-
         <p id="gate-error" class="gate-error hidden" role="alert"></p>
 
         <button id="gate-submit" class="btn-primary" type="submit">Войти в портал</button>

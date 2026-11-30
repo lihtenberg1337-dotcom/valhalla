@@ -16,9 +16,6 @@ window.CONFIG = {
   // Публичный publishable key (sb_publishable_...). Безопасен для браузера.
   SUPABASE_ANON_KEY: 'sb_publishable_aO3akJlODpfb8qHHLcuSqw_B-cVWcIm',
 
-  // Общий клановый пароль. По нему открывается вход на портал.
-  CLAN_ACCESS_PASSWORD: 'valhalla2026',
-
   // Мастер-код, который открывает роль «Разраб» (dev).
   ADMIN_PASSWORD: 'clan2026',
 

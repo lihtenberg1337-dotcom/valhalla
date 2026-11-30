@@ -34,7 +34,6 @@
     search: '',
     guideCat: 'all',
     nick: (localStorage.getItem('nl_nick') || '').trim(),
-    gameId: localStorage.getItem('nl_game_id') || '',
     authed:
       localStorage.getItem('nl_access') === '1' &&
       !!(localStorage.getItem('nl_nick') || '').trim(),
@@ -181,23 +180,23 @@
     const inHours = (h) => new Date(now + h * 3600e3).toISOString();
     return {
       members: [
-        { id: 'd1', nick: 'Vortex', game_id: '7420193', role: 'Глава', power: 1284000, level: 62 },
-        { id: 'd2', nick: 'Kira', game_id: '7104552', role: 'Офицер', power: 1156000, level: 59 },
-        { id: 'd3', nick: 'Ragnar', game_id: '7390011', role: 'Офицер', power: 1102300, level: 58 },
-        { id: 'd4', nick: 'Nyx', game_id: '7821340', role: 'Участник', power: 964200, level: 55 },
-        { id: 'd5', nick: 'Ghost', game_id: '7551290', role: 'Участник', power: 918700, level: 54 },
-        { id: 'd6', nick: 'Lumen', game_id: '7668021', role: 'Участник', power: 884500, level: 52 },
-        { id: 'd7', nick: 'Sable', game_id: '7701993', role: 'Участник', power: 821000, level: 50 },
-        { id: 'd8', nick: 'Orion', game_id: '7912884', role: 'Участник', power: 790300, level: 49 },
+        { id: 'd1', nick: 'Vortex', role: 'Глава' },
+        { id: 'd2', nick: 'Kira', role: 'Офицер' },
+        { id: 'd3', nick: 'Ragnar', role: 'Офицер' },
+        { id: 'd4', nick: 'Nyx', role: 'Участник' },
+        { id: 'd5', nick: 'Ghost', role: 'Участник' },
+        { id: 'd6', nick: 'Lumen', role: 'Участник' },
+        { id: 'd7', nick: 'Sable', role: 'Участник' },
+        { id: 'd8', nick: 'Orion', role: 'Участник' },
       ],
       cw_roster: [
-        { id: 'c1', member_nick: 'Vortex', game_id: '7420193', group_type: 'main', position: 1, task: 'Левый фланг, инициация' },
-        { id: 'c2', member_nick: 'Kira', game_id: '7104552', group_type: 'main', position: 2, task: 'Поддержка / хилы' },
-        { id: 'c3', member_nick: 'Ragnar', game_id: '7390011', group_type: 'main', position: 3, task: 'Танк, держит центр' },
-        { id: 'c4', member_nick: 'Nyx', game_id: '7821340', group_type: 'main', position: 4, task: 'Правый фланг, урон' },
-        { id: 'c5', member_nick: 'Ghost', game_id: '7551290', group_type: 'reserve', position: 1, task: 'Замена танка' },
-        { id: 'c6', member_nick: 'Lumen', game_id: '7668021', group_type: 'reserve', position: 2, task: 'Замена ДД' },
-        { id: 'c7', member_nick: 'Sable', game_id: '7701993', group_type: 'reserve', position: 3, task: 'Резерв' },
+        { id: 'c1', member_nick: 'Vortex', group_type: 'main', position: 1, task: 'Левый фланг, инициация' },
+        { id: 'c2', member_nick: 'Kira', group_type: 'main', position: 2, task: 'Поддержка / хилы' },
+        { id: 'c3', member_nick: 'Ragnar', group_type: 'main', position: 3, task: 'Танк, держит центр' },
+        { id: 'c4', member_nick: 'Nyx', group_type: 'main', position: 4, task: 'Правый фланг, урон' },
+        { id: 'c5', member_nick: 'Ghost', group_type: 'reserve', position: 1, task: 'Замена танка' },
+        { id: 'c6', member_nick: 'Lumen', group_type: 'reserve', position: 2, task: 'Замена ДД' },
+        { id: 'c7', member_nick: 'Sable', group_type: 'reserve', position: 3, task: 'Резерв' },
       ],
       promocodes: [
         { id: 'p1', code: 'NOVA2026', reward: '1 500 алмазов + 10 билетов', status: 'active', expires_at: inHours(72) },
@@ -250,7 +249,7 @@
     }
 
     const queries = {
-      members: sb.from('members').select('*').order('power', { ascending: false }),
+      members: sb.from('members').select('id, nick, role, created_at').order('nick', { ascending: true }),
       cw_roster: sb.from('cw_roster').select('*').order('group_type').order('position'),
       promocodes: sb.from('promocodes').select('*').order('created_at', { ascending: false }),
       events: sb.from('events').select('*').order('starts_at', { ascending: true }),
@@ -609,20 +608,9 @@
     return `
       <li class="member-row">
         <span class="avatar">${esc(initial)}</span>
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-1.5">
-            <p class="truncate text-[13px] font-semibold text-slate-100">${esc(m.nick)}</p>
-            ${roleBadge(m.role)}
-          </div>
-          <p class="mt-0.5 text-[10.5px] text-slate-500">
-            ID ${esc(m.game_id || '—')}
-            <span class="text-slate-700">·</span>
-            ур. ${esc(m.level ?? '—')}
-          </p>
-        </div>
-        <div class="shrink-0 text-right">
-          <p class="font-mono text-[12px] font-bold text-indigo-200">${fmtNum(m.power)}</p>
-          <p class="text-[9px] uppercase tracking-wider text-slate-600">мощь</p>
+        <div class="flex min-w-0 flex-1 items-center gap-1.5">
+          <p class="truncate text-[13px] font-semibold text-slate-100">${esc(m.nick)}</p>
+          ${roleBadge(m.role)}
         </div>
       </li>`;
   }
@@ -633,7 +621,6 @@
       (m) =>
         !q ||
         String(m.nick || '').toLowerCase().includes(q) ||
-        String(m.game_id || '').toLowerCase().includes(q) ||
         String(m.role || '').toLowerCase().includes(q)
     );
     if (!rows.length) {
@@ -665,7 +652,6 @@
               <p class="truncate text-[13px] font-semibold text-slate-100">${esc(r.member_nick)}</p>
               <p class="mt-0.5 truncate text-[10.5px] text-slate-400">${esc(r.task || 'задача не указана')}</p>
             </div>
-            <span class="shrink-0 font-mono text-[10px] text-slate-500">${esc(r.game_id || '')}</span>
           </li>`
                 )
                 .join('')}</ol>`
@@ -1190,8 +1176,7 @@
       },
       cw_roster: {
         fields: `
-          <label class="fld"><span>Ник</span><input name="member_nick" class="inp" required maxlength="24" /></label>
-          <label class="fld"><span>Игровой ID</span><input name="game_id" class="inp" maxlength="20" /></label>
+          <label class="fld col-span-2"><span>Ник</span><input name="member_nick" class="inp" required maxlength="24" /></label>
           <label class="fld"><span>Группа</span>
             <select name="group_type" class="inp"><option value="main">Основа</option><option value="reserve">Замена / Резерв</option></select>
           </label>
@@ -1295,7 +1280,7 @@
   const MEMBER_ROLES = ['Глава', 'Офицер', 'Участник'];
 
   function membersAdminBody() {
-    const rows = (state.members || []).slice().sort((a, b) => nums(b.power) - nums(a.power));
+    const rows = (state.members || []).slice().sort((a, b) => String(a.nick || '').localeCompare(String(b.nick || ''), 'ru'));
     return `
       <p class="mt-3 text-[11px] leading-relaxed text-slate-500">
         Состав пополняется автоматически: игрок входит по клановому паролю и его ник добавляется в список.
@@ -1310,7 +1295,6 @@
           <div class="admin-row">
             <div class="min-w-0 flex-1">
               <p class="truncate text-[12px] font-semibold text-slate-100">${esc(m.nick)}</p>
-              <p class="truncate text-[10.5px] text-slate-500">ID ${esc(m.game_id || '—')}</p>
             </div>
             <select class="inp" style="max-width:7.5rem;padding:6px 8px;font-size:12px"
                     data-member-role="${esc(String(m.id ?? ''))}" aria-label="Звание ${esc(m.nick)}">
@@ -1422,11 +1406,11 @@
     else body = `${adminRows(state.adminSection)}${adminForm(state.adminSection)}`;
 
     root.innerHTML = `
-      <div class="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
+      <div class="mb-1 flex flex-wrap items-center gap-1.5 pb-1">
         ${allowed
           .map(
             ([key, label]) =>
-              `<button class="admin-chip ${state.adminSection === key ? 'active' : ''}" type="button" data-admin-sec="${key}">${label}</button>`
+              `<button class="admin-chip px-3 py-1.5 text-xs ${state.adminSection === key ? 'active' : ''}" type="button" data-admin-sec="${key}">${label}</button>`
           )
           .join('')}
       </div>
@@ -1451,10 +1435,6 @@
   function normalizePayload(section, data) {
     if (section === 'promocodes' && data.expires_at) data.expires_at = new Date(data.expires_at).toISOString();
     if (section === 'events' && data.starts_at) data.starts_at = new Date(data.starts_at).toISOString();
-    if (section === 'members') {
-      data.power = nums(data.power) || null;
-      data.level = nums(data.level) || null;
-    }
     if (section === 'cw_roster') {
       data.position = nums(data.position) || 1;
     }
@@ -1867,8 +1847,6 @@
     gate.style.display = '';
     const nick = $('#gate-nick');
     if (nick && !nick.value) nick.value = state.nick || '';
-    const gid = $('#gate-id');
-    if (gid && !gid.value) gid.value = state.gameId || '';
     icons();
   }
 
@@ -1900,14 +1878,9 @@
     };
 
     const nick = String($('#gate-nick')?.value || '').trim().slice(0, 24);
-    const gameId = String($('#gate-id')?.value || '').trim().slice(0, 20);
-    const pass = String($('#gate-pass')?.value || '');
-    const expected = String(CFG.CLAN_ACCESS_PASSWORD || '');
 
     if (err) err.classList.add('hidden');
     if (!nick) return fail('Введите игровой ник');
-    if (!expected) return fail('Клановый пароль не задан в config.js');
-    if (pass !== expected) return fail('Неверный клановый пароль');
 
     const btn = $('#gate-submit');
     signingIn = true;
@@ -1916,9 +1889,8 @@
       btn.textContent = 'Проверяем…';
     }
 
-    // Пароль верный: дальше любая ошибка базы не должна запирать вход.
+    // Ник принят: дальше любая ошибка базы не должна запирать вход.
     state.nick = state.nick || nick;
-    state.gameId = state.gameId || gameId;
 
     try {
       if (!DEMO) {
@@ -1932,22 +1904,16 @@
 
         if (found && found.length) {
           state.nick = String(found[0].nick || nick);
-          state.gameId = found[0].game_id || gameId;
         } else {
           const { error: insErr } = await sb.from('members').insert({
             nick,
-            game_id: gameId || null,
             role: 'Участник',
-            power: 0,
-            level: 1,
           });
           if (insErr) throw insErr;
           state.nick = nick;
-          state.gameId = gameId;
         }
       } else {
         state.nick = nick;
-        state.gameId = gameId;
       }
     } catch (error) {
       console.error('[sign in] members', error);
@@ -1958,13 +1924,12 @@
 
     try {
       localStorage.setItem('nl_nick', state.nick);
-      if (state.gameId) localStorage.setItem('nl_game_id', state.gameId);
+      localStorage.removeItem('nl_game_id');
       localStorage.setItem('nl_access', '1');
       state.authed = true;
 
       unlockPortal();
       if ($('#nick-label')) $('#nick-label').textContent = state.nick;
-      if ($('#gate-pass')) $('#gate-pass').value = '';
       closeModal();
       toast(`Добро пожаловать, ${state.nick}`, 'success');
       await startPortal();
