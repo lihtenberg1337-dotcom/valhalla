@@ -418,6 +418,74 @@ body::before {
 .msg-other {
   border-bottom-left-radius: 0.3rem;
 }
+.msg-reply {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.msg-reply svg {
+  width: 13px;
+  height: 13px;
+}
+.msg-reply:hover {
+  color: #a5b4fc;
+}
+.msg-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  margin: 0 0 5px;
+  padding: 1px 0 1px 8px;
+  border: 0;
+  border-left: 2px solid #818cf8;
+  border-radius: 2px;
+  background: rgba(99, 102, 241, 0.08);
+  text-align: left;
+  cursor: pointer;
+}
+.msg-quote-nick {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #a5b4fc;
+}
+.msg-quote-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #94a3b8;
+}
+.msg-important {
+  border-color: rgba(129, 140, 248, 0.55);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.22), 0 0 16px -8px rgba(99, 102, 241, 0.7);
+}
+.mention {
+  color: #818cf8;
+  font-weight: 600;
+}
+.msg-flash {
+  animation: msgFlash 1.5s ease;
+}
+@keyframes msgFlash {
+  0% {
+    background-color: rgba(99, 102, 241, 0.45);
+    border-color: #818cf8;
+  }
+  100% {
+    background-color: transparent;
+    border-color: var(--line);
+  }
+}
 .msg-del {
   display: grid;
   place-items: center;
@@ -439,6 +507,7 @@ body::before {
   color: #f87171;
 }
 .composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -452,6 +521,117 @@ body::before {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+/* Плашка ответа над полем ввода */
+.chat-reply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 0;
+  border-radius: 0.6rem;
+  background: rgba(99, 102, 241, 0.08);
+}
+.chat-reply[hidden] {
+  display: none;
+}
+.chat-reply-line {
+  flex-shrink: 0;
+  align-self: stretch;
+  width: 3px;
+  min-height: 28px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #818cf8, #6366f1);
+}
+.chat-reply-body {
+  min-width: 0;
+  flex: 1;
+}
+.chat-reply-nick {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  color: #a5b4fc;
+}
+.chat-reply-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #94a3b8;
+}
+.chat-reply-x {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+.chat-reply-x svg {
+  width: 14px;
+  height: 14px;
+}
+.chat-reply-x:hover {
+  color: #fca5a5;
+}
+/* Выпадающие подсказки @упоминаний */
+.mention-pop {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  max-height: 216px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 0.85rem;
+  background: rgba(15, 23, 42, 0.98);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.8);
+}
+.mention-pop[hidden] {
+  display: none;
+}
+.mention-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 0.6rem;
+  background: transparent;
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.mention-item:hover {
+  background: rgba(99, 102, 241, 0.18);
+}
+.mention-at {
+  color: #818cf8;
+  font-weight: 800;
+}
+.mention-tag {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.18);
+  color: #a5b4fc;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
 }
 .composer-main[hidden],
 .composer-record[hidden],
@@ -1153,4 +1333,6 @@ body.lightbox-open {
     transition-duration: 0.01ms !important;
   }
   .chat-scroll { scroll-behavior: auto; }
+  .msg-reply,
+  .msg-del { width: 28px; height: 28px; }
 }

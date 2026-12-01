@@ -64,6 +64,10 @@ alter table public.members add column if not exists password_hash text;
 -- Миграция 1.0.8: медиа в чате (картинки и голосовые из Storage).
 alter table public.messages add column if not exists media_url  text;
 alter table public.messages add column if not exists media_type text;
+-- Ответ на конкретное сообщение (цитата в стиле ВК)
+alter table public.messages add column if not exists reply_to_id   text;
+alter table public.messages add column if not exists reply_to_nick text;
+alter table public.messages add column if not exists reply_to_text text;
 alter table public.messages alter column text drop not null;
 alter table public.messages alter column text set default '';
 alter table public.messages drop constraint if exists messages_text_check;
@@ -132,9 +136,12 @@ create table if not exists public.messages (
   text        text        not null default '' check (char_length(text) <= 1000),
   source      text        not null default 'web'
                           check (source in ('web', 'tg')),
-  media_url   text,
-  media_type  text        check (media_type is null or media_type in ('image', 'audio')),
-  created_at  timestamptz not null default now()
+  media_url     text,
+  media_type    text        check (media_type is null or media_type in ('image', 'audio')),
+  reply_to_id   text,
+  reply_to_nick text,
+  reply_to_text text,
+  created_at    timestamptz not null default now()
 );
 
 -- Наказания: warn = варн, mute = мут чата, ban = блок доступа к порталу

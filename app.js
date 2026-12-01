@@ -51,6 +51,9 @@
     channel: null,
     epochChannel: null,
     pendingImage: null,
+    replyTo: null,
+    mentionStart: -1,
+    mentionCaret: -1,
     adminOpen: false,
     adminSection: 'promocodes',
     loading: true,
@@ -81,6 +84,31 @@
     if (b === 1) return one;
     return many;
   };
+
+  /* ---------- Упоминания в тексте сообщений ---------- */
+  const MENTION_ROLES = ['Все', 'Лидер', 'Старейшина', 'Офицер'];
+
+  function mentionTokens(text) {
+    const out = [];
+    const re = /@([A-Za-zА-Яа-яЁё0-9_-]+)/g;
+    let m;
+    while ((m = re.exec(String(text || '')))) out.push(m[1]);
+    return out;
+  }
+
+  // В сообщении упомянут я, моя роль или весь клан — пузырь подсвечиваем.
+  function isImportantMention(text) {
+    const tokens = mentionTokens(text).map((t) => t.toLowerCase());
+    if (!tokens.length) return false;
+    const mine = String(state.nick || '').trim().toLowerCase();
+    const role = myRole();
+    const roleLabel = role ? String(role.label || '').toLowerCase() : '';
+    return tokens.some((t) => t === 'все' || (mine && t === mine) || (roleLabel && t === roleLabel));
+  }
+
+  function highlightMentions(text) {
+    return esc(text).replace(/@([A-Za-zА-Яа-яЁё0-9_-]+)/g, '<span class="mention">@$1</span>');
+  }
 
   const timeHM = (iso) => {
     const d = new Date(iso);
@@ -895,14 +923,23 @@
   function messageEl(m) {
     const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
     const canDel = canCap('chatmod');
+    const important = isImportantMention(m.text);
+    const quote = m.reply_to_nick
+      ? `<button class="msg-quote" type="button" data-reply-jump="${esc(String(m.reply_to_id || ''))}" title="Перейти к сообщению">
+           <span class="msg-quote-nick">${esc(m.reply_to_nick)}</span>
+           <span class="msg-quote-text">${esc(m.reply_to_text || 'Сообщение')}</span>
+         </button>`
+      : '';
     return `
-      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'}" data-id="${esc(m.id ?? '')}">
+      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''}" data-id="${esc(m.id ?? '')}">
         <div class="mb-1 flex items-center gap-1.5">
           <span class="truncate text-[10.5px] font-semibold ${mine ? 'text-indigo-200' : 'text-slate-300'}">${esc(m.nick || 'Гость')}</span>
           <span class="ml-auto shrink-0 font-mono text-[9px] text-slate-500">${esc(timeHM(m.created_at || Date.now()))}</span>
+          <button class="msg-reply" type="button" data-msg-reply="${esc(String(m.id ?? ''))}" aria-label="Ответить" title="Ответить"><i data-lucide="reply"></i></button>
           ${canDel ? `<button class="msg-del" type="button" data-msg-del="${esc(String(m.id ?? ''))}" aria-label="Удалить сообщение" title="Удалить"><i data-lucide="trash-2"></i></button>` : ''}
         </div>
-        ${m.text ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${esc(m.text)}</p>` : ''}
+        ${quote}
+        ${m.text ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${highlightMentions(m.text)}</p>` : ''}
         ${mediaHtml(m)}
       </div>`;
   }
@@ -954,15 +991,18 @@
           <span id="chat-count" class="badge role-member">${state.messages.length}</span>
         </div>
 
-        <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5">
-          ${
-            state.messages.length
-              ? state.messages.map(messageEl).join('')
-              : emptyState('Сообщений пока нет. Напишите первым!', 'messages-square')
-          }
-        </div>
+        <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5"></div>
 
         <form id="chat-form" class="composer mt-3 ${muted ? 'disabled' : ''}" autocomplete="off">
+          <div id="chat-mentions" class="mention-pop" hidden></div>
+          <div id="chat-reply" class="chat-reply" ${state.replyTo ? '' : 'hidden'}>
+            <span class="chat-reply-line" aria-hidden="true"></span>
+            <div class="chat-reply-body">
+              <p class="chat-reply-nick" id="chat-reply-nick">${state.replyTo ? esc(state.replyTo.nick) : ''}</p>
+              <p class="chat-reply-text" id="chat-reply-text">${state.replyTo ? esc(state.replyTo.text) : ''}</p>
+            </div>
+            <button class="chat-reply-x" type="button" id="chat-reply-x" aria-label="Отменить ответ" title="Отменить"><i data-lucide="x"></i></button>
+          </div>
           <div id="chat-preview" class="chat-preview" ${state.pendingImage ? '' : 'hidden'}>
             <img id="chat-preview-img" alt="Превью"${state.pendingImage ? ` src="${esc(state.pendingImage.url)}"` : ''} />
             <button class="chat-preview-x" type="button" id="chat-preview-x" aria-label="Убрать картинку" title="Убрать">
@@ -1009,9 +1049,177 @@
       </div>`;
   }
 
+  // Держим ли ленту «приклеенной» к низу (пользователь не отлистал вверх).
+  let chatPinned = true;
+
   function scrollChat() {
     const box = $('#chat-scroll');
-    if (box) box.scrollTop = box.scrollHeight;
+    if (!box) return;
+    // CSS scroll-behavior: smooth превращает прыжок в анимацию — на старте нужен мгновенный низ.
+    const prev = box.style.scrollBehavior;
+    box.style.scrollBehavior = 'auto';
+    box.scrollTop = box.scrollHeight;
+    box.style.scrollBehavior = prev;
+  }
+
+  // Чат всегда открывается внизу: после первого рендера и после отрисовки плееров.
+  function pinChatBottom() {
+    chatPinned = true;
+    scrollChat();
+    requestAnimationFrame(scrollChat);
+    // Плееры и ленивые картинки меняют высоту ленты — добиваем низ после отрисовки.
+    setTimeout(scrollChat, 120);
+    setTimeout(scrollChat, 420);
+  }
+
+  function renderMessages() {
+    const box = $('#chat-scroll');
+    if (!box) return;
+    box.innerHTML = state.messages.length
+      ? state.messages.map(messageEl).join('')
+      : emptyState('Сообщений пока нет. Напишите первым!', 'messages-square');
+    icons();
+    bindChatImages();
+  }
+
+  // Скриншоты догружаются позже и «толкают» ленту — держим низ, если игрок был внизу.
+  function bindChatImages() {
+    const box = $('#chat-scroll');
+    if (!box) return;
+    $$('img', box).forEach((img) => {
+      if (img.dataset.pinBound) return;
+      img.dataset.pinBound = '1';
+      img.addEventListener('load', () => {
+        const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+        if (chatPinned || nearBottom) scrollChat();
+      });
+    });
+  }
+
+  /* ---------- Ответ на конкретное сообщение ---------- */
+  function replySnippet(m) {
+    const text = String((m && m.text) || '').trim().replace(/\s+/g, ' ');
+    if (text) return text.slice(0, 120);
+    if (m && m.media_type === 'audio') return 'Голосовое сообщение';
+    if (m && m.media_type === 'image') return 'Фотография';
+    return 'Сообщение';
+  }
+
+  function replyFields() {
+    if (!state.replyTo) return {};
+    return {
+      reply_to_id: state.replyTo.id,
+      reply_to_nick: state.replyTo.nick,
+      reply_to_text: state.replyTo.text,
+    };
+  }
+
+  function syncReplyBar() {
+    const box = $('#chat-reply');
+    if (!box) return;
+    box.hidden = !state.replyTo;
+    if (!state.replyTo) return;
+    const nick = $('#chat-reply-nick');
+    const text = $('#chat-reply-text');
+    if (nick) nick.textContent = state.replyTo.nick;
+    if (text) text.textContent = state.replyTo.text;
+  }
+
+  function startReply(id) {
+    const m = (state.messages || []).find((x) => String(x.id) === String(id));
+    if (!m) return;
+    state.replyTo = { id: String(m.id), nick: m.nick || 'Гость', text: replySnippet(m) };
+    syncReplyBar();
+    hideMentions();
+    $('#chat-input')?.focus();
+  }
+
+  function cancelReply() {
+    state.replyTo = null;
+    syncReplyBar();
+  }
+
+  function jumpToMessage(id) {
+    const box = $('#chat-scroll');
+    if (!box || !id) return;
+    const target = Array.from(box.querySelectorAll('.msg')).find((el) => el.dataset.id === String(id));
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.classList.remove('msg-flash');
+    void target.offsetWidth;
+    target.classList.add('msg-flash');
+    setTimeout(() => target.classList.remove('msg-flash'), 1600);
+  }
+
+  /* ---------- Автоподстановка упоминаний ---------- */
+  function hideMentions() {
+    const pop = $('#chat-mentions');
+    if (pop) {
+      pop.hidden = true;
+      pop.innerHTML = '';
+    }
+    state.mentionStart = -1;
+    state.mentionCaret = -1;
+  }
+
+  function mentionSuggestions(query) {
+    const q = String(query || '').toLowerCase();
+    const roles = MENTION_ROLES.filter((r) => !q || r.toLowerCase().startsWith(q));
+    const seen = new Set();
+    const nicks = [];
+    (state.members || []).forEach((m) => {
+      const nick = String(m.nick || '').trim();
+      const key = nick.toLowerCase();
+      if (!nick || seen.has(key) || (q && !key.startsWith(q))) return;
+      seen.add(key);
+      nicks.push(nick);
+    });
+    return { roles, nicks: nicks.slice(0, 6) };
+  }
+
+  function showMentions(input) {
+    const pop = $('#chat-mentions');
+    if (!pop) return;
+    const caret = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const match = input.value.slice(0, caret).match(/@([A-Za-zА-Яа-яЁё0-9_-]*)$/);
+    if (!match) {
+      hideMentions();
+      return;
+    }
+    const query = match[1];
+    state.mentionStart = caret - query.length - 1;
+    state.mentionCaret = caret;
+    const { roles, nicks } = mentionSuggestions(query);
+    if (!roles.length && !nicks.length) {
+      hideMentions();
+      return;
+    }
+    pop.innerHTML = [
+      ...roles.map(
+        (r) => `<button class="mention-item" type="button" data-mention="${esc(r)}">
+            <span class="mention-at">@</span><span>${esc(r)}</span><span class="mention-tag">роль</span>
+          </button>`
+      ),
+      ...nicks.map(
+        (n) => `<button class="mention-item" type="button" data-mention="${esc(n)}">
+            <span class="mention-at">@</span><span>${esc(n)}</span>
+          </button>`
+      ),
+    ].join('');
+    pop.hidden = false;
+  }
+
+  function insertMention(nick) {
+    const input = $('#chat-input');
+    if (!input) return;
+    const caret = state.mentionCaret >= 0 ? state.mentionCaret : input.selectionStart == null ? input.value.length : input.selectionStart;
+    const start = state.mentionStart >= 0 ? state.mentionStart : caret;
+    const token = `@${nick} `;
+    input.value = input.value.slice(0, start) + token + input.value.slice(caret);
+    const pos = start + token.length;
+    input.setSelectionRange(pos, pos);
+    hideMentions();
+    input.focus();
   }
 
   function appendMessage(m) {
@@ -1021,6 +1229,7 @@
     if (empty) box.innerHTML = '';
     box.insertAdjacentHTML('beforeend', messageEl(m));
     icons();
+    bindChatImages();
     scrollChat();
     markChatRead();
     const counter = $('#chat-count');
@@ -1036,12 +1245,13 @@
       return;
     }
     const nick = state.nick || 'Гость';
-    const payload = { nick, text: body, source: 'web' };
+    const payload = { nick, text: body, source: 'web', ...replyFields() };
 
     if (DEMO) {
       const m = { id: `local-${Date.now()}`, ...payload, created_at: new Date().toISOString() };
       state.messages.push(m);
       appendMessage(m);
+      cancelReply();
       return;
     }
 
@@ -1051,6 +1261,7 @@
       toast('Не удалось отправить сообщение', 'error');
       return;
     }
+    cancelReply();
     if (data && !state.messages.some((m) => m.id === data.id)) {
       state.messages.push(data);
       appendMessage(data);
@@ -1562,7 +1773,7 @@
       }
     }
 
-    const payload = { nick, text: body, source: 'web', media_url: url || null, media_type: kind };
+    const payload = { nick, text: body, source: 'web', media_url: url || null, media_type: kind, ...replyFields() };
 
     if (DEMO) {
       const m = {
@@ -1573,6 +1784,7 @@
       };
       state.messages.push(m);
       appendMessage(m);
+      cancelReply();
       return;
     }
 
@@ -1582,6 +1794,7 @@
       toast(`Не удалось отправить сообщение: ${error.message}`, 'error', 6000);
       return;
     }
+    cancelReply();
     if (data && !state.messages.some((m) => m.id === data.id)) {
       state.messages.push(data);
       appendMessage(data);
@@ -1859,12 +2072,14 @@
       host.innerHTML = VIEWS[state.tab]();
     }
 
+    if (!ban && state.tab === 'chat') renderMessages();
+
     $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
     icons();
 
     if (state.tab === 'home' && !ban) renderCountdown();
     if (state.tab === 'chat' && !ban) {
-      scrollChat();
+      pinChatBottom();
       markChatRead();
     }
     updateUnreadBadge();
@@ -2755,6 +2970,21 @@
         deleteMessage(delMsg.dataset.msgDel);
         return;
       }
+      const replyBtn = e.target.closest('[data-msg-reply]');
+      if (replyBtn) {
+        startReply(replyBtn.dataset.msgReply);
+        return;
+      }
+      const quote = e.target.closest('[data-reply-jump]');
+      if (quote) {
+        jumpToMessage(quote.dataset.replyJump);
+        return;
+      }
+      const mention = e.target.closest('[data-mention]');
+      if (mention) {
+        insertMention(mention.dataset.mention);
+        return;
+      }
       const copyBtn = e.target.closest('[data-copy]');
       if (copyBtn) {
         copyText(copyBtn.dataset.copy);
@@ -2789,6 +3019,10 @@
 
     // Живой поиск
     $('#view')?.addEventListener('input', (e) => {
+      if (e.target.id === 'chat-input') {
+        showMentions(e.target);
+        return;
+      }
       if (e.target.id !== 'member-search') return;
       state.search = e.target.value;
       const list = $('#members-list');
@@ -2808,6 +3042,7 @@
       const pending = state.pendingImage;
       if (!val && !pending) return;
       input.value = '';
+      hideMentions();
       if (pending) {
         clearImagePreview();
         await sendPendingImage(pending, val);
@@ -2826,6 +3061,10 @@
 
     // Скрепка, микрофон, превью и панель записи
     $('#view')?.addEventListener('click', (e) => {
+      if (e.target.closest('#chat-reply-x')) {
+        cancelReply();
+        return;
+      }
       if (e.target.closest('[data-chat-attach]')) {
         $('#chat-file')?.click();
         return;
@@ -2846,7 +3085,18 @@
     });
 
     // Лайтбокс для картинок в чате
+    // Если игрок отлистал ленту вверх — перестаём «приклеивать» её к низу.
+    document.addEventListener(
+      'scroll',
+      (e) => {
+        const box = e.target;
+        if (!box || box.id !== 'chat-scroll') return;
+        chatPinned = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+      },
+      true
+    );
     document.addEventListener('click', (e) => {
+      if (!e.target.closest('#chat-mentions') && !e.target.closest('[data-mention]')) hideMentions();
       const media = e.target.closest('[data-lightbox]');
       if (media) {
         openLightbox(media.dataset.lightbox);
@@ -2881,6 +3131,7 @@
         return;
       }
       if (e.key !== 'Escape') return;
+      hideMentions();
       closeLightbox();
       if (recording) cancelRecording();
     });
@@ -2920,6 +3171,8 @@
   }
 
   function persistScroll() {
+    // Чат всегда открывается внизу — позицию не запоминаем.
+    if (state.tab === 'chat') return;
     writeStore(uiScrollKey(), Math.round(window.scrollY || 0));
   }
 
@@ -2943,7 +3196,8 @@
 
   function restoreScroll() {
     if (state.tab === 'chat') {
-      scrollChat();
+      // Для чата сохранённую позицию полностью игнорируем.
+      pinChatBottom();
       return;
     }
     const saved = Number(readStore(uiScrollKey()));
@@ -3172,6 +3426,8 @@
   function resetSession() {
     if (recording) cancelRecording({ quiet: true });
     if (state.pendingImage) clearImagePreview();
+    state.replyTo = null;
+    hideMentions();
     stopVoice();
     if (state.channel) {
       try { state.channel.unsubscribe(); } catch (e) { /* ignore */ }
