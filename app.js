@@ -50,6 +50,7 @@
     ticker: null,
     channel: null,
     epochChannel: null,
+    pendingImage: null,
     adminOpen: false,
     adminSection: 'promocodes',
     loading: true,
@@ -901,7 +902,8 @@
           <span class="ml-auto shrink-0 font-mono text-[9px] text-slate-500">${esc(timeHM(m.created_at || Date.now()))}</span>
           ${canDel ? `<button class="msg-del" type="button" data-msg-del="${esc(String(m.id ?? ''))}" aria-label="Удалить сообщение" title="Удалить"><i data-lucide="trash-2"></i></button>` : ''}
         </div>
-        <p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${esc(m.text)}</p>
+        ${m.text ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${esc(m.text)}</p>` : ''}
+        ${mediaHtml(m)}
       </div>`;
   }
 
@@ -957,12 +959,38 @@
         </div>
 
         <form id="chat-form" class="composer mt-3 ${muted ? 'disabled' : ''}" autocomplete="off">
-          <input id="chat-input" type="text"
-                 placeholder="${muted ? 'Отправка сообщений заблокирована' : state.nick ? 'Сообщение как ' + esc(state.nick) : 'Ваше сообщение…'}"
-                 maxlength="600" enterkeyhint="send" aria-label="Сообщение" ${muted ? 'disabled' : ''} />
-          <button class="send-btn" type="submit" aria-label="Отправить" ${muted ? 'disabled' : ''}>
-            <i data-lucide="${muted ? 'lock' : 'send-horizontal'}"></i>
-          </button>
+          <div id="chat-preview" class="chat-preview" ${state.pendingImage ? '' : 'hidden'}>
+            <img id="chat-preview-img" alt="Превью"${state.pendingImage ? ` src="${esc(state.pendingImage.url)}"` : ''} />
+            <button class="chat-preview-x" type="button" id="chat-preview-x" aria-label="Убрать картинку" title="Убрать">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
+          <div class="composer-main">
+            <input id="chat-file" type="file" accept="image/*" hidden />
+            <button class="composer-icon" type="button" data-chat-attach aria-label="Прикрепить картинку" title="Картинка" ${muted ? 'disabled' : ''}>
+              <i data-lucide="paperclip"></i>
+            </button>
+            <input id="chat-input" type="text"
+                   placeholder="${muted ? 'Отправка сообщений заблокирована' : state.nick ? 'Сообщение как ' + esc(state.nick) : 'Ваше сообщение…'}"
+                   maxlength="600" enterkeyhint="send" aria-label="Сообщение" ${muted ? 'disabled' : ''} />
+            <button class="composer-icon" type="button" data-chat-mic aria-label="Голосовое сообщение" title="Голосовое" ${muted ? 'disabled' : ''}>
+              <i data-lucide="mic"></i>
+            </button>
+            <button class="send-btn" type="submit" aria-label="Отправить" ${muted ? 'disabled' : ''}>
+              <i data-lucide="${muted ? 'lock' : 'send-horizontal'}"></i>
+            </button>
+          </div>
+          <div class="composer-record" id="chat-record" hidden>
+            <span class="rec-dot" aria-hidden="true"></span>
+            <span class="rec-time" id="rec-time">00:00</span>
+            <span class="rec-label">запись…</span>
+            <button class="rec-btn" type="button" id="rec-cancel" aria-label="Отменить запись" title="Отменить">
+              <i data-lucide="trash-2"></i>
+            </button>
+            <button class="rec-btn send" type="button" id="rec-send" aria-label="Отправить голосовое" title="Отправить">
+              <i data-lucide="check"></i>
+            </button>
+          </div>
         </form>
         ${
           muted
@@ -1023,6 +1051,321 @@
       state.messages.push(data);
       appendMessage(data);
     }
+  }
+
+  /* ---------- Медиа в чате: картинки и голосовые ---------- */
+  const CHAT_BUCKET = 'chat-media';
+  const IMAGE_MAX_SIDE = 1280;
+  const IMAGE_QUALITY = 0.8;
+  const REC_MAX_SECONDS = 120;
+
+  // Уменьшаем картинку до 1280px по длинной стороне и жмём в JPEG 0.8.
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      const src = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || 1) * scale));
+          const h = Math.max(1, Math.round((img.height || 1) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#0f172a'; // прозрачные PNG не превращаются в чёрные
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          canvas.toBlob(
+            (blob) => {
+              URL.revokeObjectURL(src);
+              if (blob) resolve(blob);
+              else reject(new Error('не удалось сжать изображение'));
+            },
+            'image/jpeg',
+            IMAGE_QUALITY
+          );
+        } catch (err) {
+          URL.revokeObjectURL(src);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(src);
+        reject(new Error('не удалось прочитать изображение'));
+      };
+      img.src = src;
+    });
+  }
+
+  function pickImage(file) {
+    if (!file || !/^image\//.test(file.type || '')) {
+      toast('Выберите изображение', 'error');
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      toast('Картинка больше 20 МБ', 'error');
+      return;
+    }
+    clearImagePreview();
+    state.pendingImage = { file, url: URL.createObjectURL(file) };
+    const box = $('#chat-preview');
+    const img = $('#chat-preview-img');
+    if (box && img) {
+      img.src = state.pendingImage.url;
+      box.hidden = false;
+    }
+    $('#chat-input')?.focus();
+  }
+
+  function clearImagePreview() {
+    const prev = state.pendingImage;
+    if (prev && prev.url) URL.revokeObjectURL(prev.url);
+    state.pendingImage = null;
+    const box = $('#chat-preview');
+    if (box) box.hidden = true;
+    const img = $('#chat-preview-img');
+    if (img) img.removeAttribute('src');
+  }
+
+  function mediaHtml(m) {
+    if (!m || !m.media_url) return '';
+    const url = esc(m.media_url);
+    if (m.media_type === 'image') {
+      return `<img src="${url}" alt="Картинка" loading="lazy" class="chat-media-img mt-1.5 max-h-60 w-full cursor-pointer rounded-xl object-cover" data-lightbox="${url}" />`;
+    }
+    if (m.media_type === 'audio') {
+      return `<audio controls preload="metadata" class="chat-audio mt-1.5 h-9 w-full max-w-[240px]" src="${url}"></audio>`;
+    }
+    return '';
+  }
+
+  function openLightbox(url) {
+    if (!url) return;
+    let box = $('#lightbox');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'lightbox';
+      box.className = 'lightbox';
+      box.innerHTML = `
+        <img alt="Просмотр изображения" />
+        <button class="lightbox-x" type="button" id="lightbox-close" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>`;
+      document.body.appendChild(box);
+      icons();
+    }
+    const img = $('img', box);
+    if (img) img.src = url;
+    box.classList.add('open');
+    document.body.classList.add('lightbox-open');
+  }
+
+  function closeLightbox() {
+    const box = $('#lightbox');
+    if (!box || !box.classList.contains('open')) return;
+    box.classList.remove('open');
+    document.body.classList.remove('lightbox-open');
+    const img = $('img', box);
+    if (img) img.removeAttribute('src');
+  }
+
+  async function uploadChatMedia(blob, kind) {
+    const type = blob.type || (kind === 'audio' ? 'audio/webm' : 'image/jpeg');
+    let ext;
+    if (kind === 'image') {
+      ext = type.includes('webp') ? 'webp' : type.includes('png') ? 'png' : 'jpg';
+    } else if (type.includes('mp4')) {
+      ext = 'm4a';
+    } else if (type.includes('ogg')) {
+      ext = 'ogg';
+    } else {
+      ext = 'webm';
+    }
+    const day = new Date().toISOString().slice(0, 10);
+    const path = `${kind}/${day}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { error } = await sb.storage.from(CHAT_BUCKET).upload(path, blob, {
+      cacheControl: '31536000',
+      contentType: type,
+      upsert: false,
+    });
+    if (error) throw new Error(error.message || 'ошибка Storage');
+    const { data } = sb.storage.from(CHAT_BUCKET).getPublicUrl(path);
+    if (!data || !data.publicUrl) throw new Error('не удалось получить ссылку');
+    return data.publicUrl;
+  }
+
+  async function sendPendingImage(pending, caption) {
+    let blob = pending.file;
+    try {
+      blob = await compressImage(pending.file);
+    } catch (err) {
+      console.warn('[chat image]', err);
+    }
+    await sendMediaMessage(caption, blob, 'image');
+  }
+
+  async function sendMediaMessage(text, blob, kind) {
+    const pen = myPenalty(['mute', 'ban']);
+    if (pen) {
+      toast(`Чат заблокирован до ${penaltyUntil(pen)}: ${pen.reason || 'без причины'}`, 'error', 3600);
+      return;
+    }
+    const body = String(text || '').trim().slice(0, 600);
+    const nick = state.nick || 'Гость';
+    toast(kind === 'audio' ? 'Отправляем голосовое…' : 'Загружаем картинку…', 'info', 2200);
+
+    let url = '';
+    if (!DEMO) {
+      try {
+        url = await uploadChatMedia(blob, kind);
+      } catch (err) {
+        console.error('[chat upload]', err);
+        toast(`Не удалось загрузить файл: ${err.message}`, 'error', 6000);
+        return;
+      }
+    }
+
+    const payload = { nick, text: body, source: 'web', media_url: url || null, media_type: kind };
+
+    if (DEMO) {
+      const m = {
+        id: `local-${Date.now()}`,
+        ...payload,
+        media_url: URL.createObjectURL(blob),
+        created_at: new Date().toISOString(),
+      };
+      state.messages.push(m);
+      appendMessage(m);
+      return;
+    }
+
+    const { data, error } = await sb.from('messages').insert(payload).select().single();
+    if (error) {
+      console.error('[chat media insert]', error);
+      toast(`Не удалось отправить сообщение: ${error.message}`, 'error', 6000);
+      return;
+    }
+    if (data && !state.messages.some((m) => m.id === data.id)) {
+      state.messages.push(data);
+      appendMessage(data);
+    }
+  }
+
+  /* ---------- Запись голосового сообщения ---------- */
+  let recording = null;
+
+  function audioMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const list = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    for (const type of list) {
+      try {
+        if (MediaRecorder.isTypeSupported(type)) return type;
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    return '';
+  }
+
+  function recClock(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const mm = String(Math.floor(total / 60)).padStart(2, '0');
+    const ss = String(total % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  }
+
+  function setRecordingUi(on) {
+    const form = $('#chat-form');
+    if (form) form.classList.toggle('recording', on);
+    const main = $('.composer-main');
+    const panel = $('#chat-record');
+    if (main) main.hidden = on;
+    if (panel) panel.hidden = !on;
+    const timeEl = $('#rec-time');
+    if (timeEl) timeEl.textContent = '00:00';
+  }
+
+  async function startRecording() {
+    if (recording) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast('Браузер не поддерживает запись голоса', 'error');
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      console.error('[rec mic]', err);
+      toast('Нет доступа к микрофону', 'error');
+      return;
+    }
+    const mime = audioMime();
+    let recorder;
+    try {
+      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    } catch (err) {
+      console.error('[rec recorder]', err);
+      stream.getTracks().forEach((t) => t.stop());
+      toast('Не удалось начать запись', 'error');
+      return;
+    }
+    const r = { recorder, stream, chunks: [], timer: null, started: Date.now(), cancelled: false, quiet: false };
+    recording = r;
+    recorder.addEventListener('dataavailable', (ev) => {
+      if (ev.data && ev.data.size) r.chunks.push(ev.data);
+    });
+    recorder.addEventListener('stop', () => finishRecording(r));
+    recorder.start();
+    setRecordingUi(true);
+    r.timer = setInterval(() => {
+      if (recording !== r) return;
+      const el = $('#rec-time');
+      if (el) el.textContent = recClock(Date.now() - r.started);
+      if (Date.now() - r.started > REC_MAX_SECONDS * 1000) stopRecording();
+    }, 200);
+  }
+
+  function stopRecording() {
+    if (!recording) return;
+    const r = recording;
+    if (r.timer) {
+      clearInterval(r.timer);
+      r.timer = null;
+    }
+    try {
+      if (r.recorder.state !== 'inactive') r.recorder.stop();
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function cancelRecording(opts) {
+    if (!recording) return;
+    recording.cancelled = true;
+    recording.quiet = !!(opts && opts.quiet);
+    stopRecording();
+  }
+
+  async function finishRecording(r) {
+    if (recording === r) recording = null;
+    if (r.timer) {
+      clearInterval(r.timer);
+      r.timer = null;
+    }
+    if (r.stream) r.stream.getTracks().forEach((t) => t.stop());
+    setRecordingUi(false);
+    if (r.cancelled) {
+      if (!r.quiet) toast('Запись отменена', 'info', 2200);
+      return;
+    }
+    const type = r.recorder.mimeType || 'audio/webm';
+    const blob = new Blob(r.chunks, { type });
+    if (!blob.size) {
+      toast('Запись пустая', 'error');
+      return;
+    }
+    await sendMediaMessage('', blob, 'audio');
   }
 
   function subscribeChat() {
@@ -2109,15 +2452,66 @@
       }
     });
 
-    // Отправка сообщения
-    $('#view')?.addEventListener('submit', (e) => {
+    // Отправка сообщения / картинки
+    $('#view')?.addEventListener('submit', async (e) => {
       if (e.target.id !== 'chat-form') return;
       e.preventDefault();
       const input = $('#chat-input');
       if (!input) return;
-      const val = input.value;
+      const val = input.value.trim();
+      const pending = state.pendingImage;
+      if (!val && !pending) return;
       input.value = '';
+      if (pending) {
+        clearImagePreview();
+        await sendPendingImage(pending, val);
+        return;
+      }
       sendMessage(val);
+    });
+
+    // Выбор картинки через скрепку
+    $('#view')?.addEventListener('change', (e) => {
+      if (e.target.id !== 'chat-file') return;
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (file) pickImage(file);
+    });
+
+    // Скрепка, микрофон, превью и панель записи
+    $('#view')?.addEventListener('click', (e) => {
+      if (e.target.closest('[data-chat-attach]')) {
+        $('#chat-file')?.click();
+        return;
+      }
+      if (e.target.closest('[data-chat-mic]')) {
+        startRecording();
+        return;
+      }
+      if (e.target.closest('#chat-preview-x')) {
+        clearImagePreview();
+        return;
+      }
+      if (e.target.closest('#rec-cancel')) {
+        cancelRecording();
+        return;
+      }
+      if (e.target.closest('#rec-send')) stopRecording();
+    });
+
+    // Лайтбокс для картинок в чате
+    document.addEventListener('click', (e) => {
+      const media = e.target.closest('[data-lightbox]');
+      if (media) {
+        openLightbox(media.dataset.lightbox);
+        return;
+      }
+      if (e.target.closest('#lightbox-close') || e.target.id === 'lightbox') closeLightbox();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      closeLightbox();
+      if (recording) cancelRecording();
     });
   }
 
@@ -2404,6 +2798,8 @@
   }
 
   function resetSession() {
+    if (recording) cancelRecording({ quiet: true });
+    if (state.pendingImage) clearImagePreview();
     if (state.channel) {
       try { state.channel.unsubscribe(); } catch (e) { /* ignore */ }
       state.channel = null;

@@ -61,6 +61,18 @@ alter table public.members
 -- Миграция 1.0.6: личный пароль игрока (SHA-256 в hex, задаётся при первом входе).
 alter table public.members add column if not exists password_hash text;
 
+-- Миграция 1.0.8: медиа в чате (картинки и голосовые из Storage).
+alter table public.messages add column if not exists media_url  text;
+alter table public.messages add column if not exists media_type text;
+alter table public.messages alter column text drop not null;
+alter table public.messages alter column text set default '';
+alter table public.messages drop constraint if exists messages_text_check;
+alter table public.messages add constraint messages_text_check
+  check (char_length(coalesce(text, '')) <= 1000);
+alter table public.messages drop constraint if exists messages_media_type_check;
+alter table public.messages add constraint messages_media_type_check
+  check (media_type is null or media_type in ('image', 'audio'));
+
 -- Состав на клановые войны: main = основа, reserve = замена/резерв
 create table if not exists public.cw_roster (
   id           uuid primary key default gen_random_uuid(),
@@ -113,13 +125,15 @@ create table if not exists public.rules (
   created_at   timestamptz not null default now()
 );
 
--- Общий чат
+-- Общий чат (текст может быть пустым, если приложено медиа)
 create table if not exists public.messages (
   id          uuid primary key default gen_random_uuid(),
   nick        text        not null,
-  text        text        not null check (char_length(text) between 1 and 1000),
+  text        text        not null default '' check (char_length(text) <= 1000),
   source      text        not null default 'web'
                           check (source in ('web', 'tg')),
+  media_url   text,
+  media_type  text        check (media_type is null or media_type in ('image', 'audio')),
   created_at  timestamptz not null default now()
 );
 
@@ -205,7 +219,11 @@ create policy "public write app_settings" on public.app_settings for all using (
 -- Запись в чат (сайт и Telegram-бот)
 drop policy if exists "public insert messages" on public.messages;
 create policy "public insert messages" on public.messages
-  for insert with check (source in ('web', 'tg') and char_length(text) between 1 and 1000);
+  for insert with check (
+    source in ('web', 'tg')
+    and char_length(coalesce(text, '')) <= 1000
+    and (char_length(coalesce(text, '')) > 0 or media_url is not null)
+  );
 
 -- Удаление сообщений: кнопка «Очистить чат» и удаление сообщения модератором.
 -- Без политики DELETE PostgREST отвечает 200 и удаляет 0 строк, а чат

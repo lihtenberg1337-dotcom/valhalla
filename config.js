@@ -12,7 +12,7 @@
 window.CONFIG = {
   // Версия сборки: при изменении обновите также VERSION в инлайн-скрипте index.html
   // и параметры ?v= у style.css / config.js / app.js.
-  APP_VERSION: '1.0.7',
+  APP_VERSION: '1.0.8',
 
   // Project URL, например https://abcdefgh.supabase.co
   SUPABASE_URL: 'https://cbcjgakdxbrfskncjdpy.supabase.co',
