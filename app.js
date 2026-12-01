@@ -982,9 +982,9 @@
     const pen = myPenalty(['mute', 'ban']);
     const muted = !!pen;
     return `
-      <div class="page-in flex flex-col px-4 pt-4" style="min-height:calc(100dvh - 8rem)">
+      <div class="chat-screen page-in">
         ${statusBanner()}
-        <div class="mt-3 flex items-center justify-between">
+        <div class="mt-3 flex shrink-0 items-center justify-between">
           <div>
             <h2 class="section-title">Общий чат</h2>
             <p class="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-500">
@@ -997,7 +997,8 @@
 
         <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5"></div>
 
-        <form id="chat-form" class="composer mt-3 ${muted ? 'disabled' : ''}" autocomplete="off">
+        <div class="chat-dock">
+        <form id="chat-form" class="composer ${muted ? 'disabled' : ''}" autocomplete="off">
           <div id="chat-mentions" class="mention-pop" hidden></div>
           <div id="chat-reply" class="chat-reply" ${state.replyTo ? '' : 'hidden'}>
             <span class="chat-reply-line" aria-hidden="true"></span>
@@ -1040,6 +1041,7 @@
             </button>
           </div>
         </form>
+        </div>
         ${
           muted
             ? `<div class="mt-2 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-rose-100/85">
@@ -2078,6 +2080,9 @@
     }
 
     if (!ban && state.tab === 'chat') renderMessages();
+
+    // На вкладке «Чат» страница не скроллится: двигается только список сообщений.
+    document.body.classList.toggle('is-chat', !ban && !state.loading && state.tab === 'chat');
 
     $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
     icons();
@@ -3883,6 +3888,9 @@
       icons();
     });
     updateRoleBadge();
+    $$('[data-app-version]').forEach((el) => {
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.2.1');
+    });
 
     bindGlobal();
     trackScroll();
