@@ -59,7 +59,11 @@
     loading: true,
     dbError: '',
     unread: 0,
+    notifTimer: null,
   };
+
+  // Отложенное нативное приглашение установки PWA (Android / Chrome).
+  let installPrompt = null;
 
   /* ============================================================
    * 1. Утилиты
@@ -1928,6 +1932,7 @@
         if (state.messages.length > 200) state.messages.shift();
         if (state.tab === 'chat') appendMessage(m);
         else refreshUnread();
+        notifyChatMessage(m);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'punishments' }, async () => {
         await reload('punishments');
@@ -2143,10 +2148,13 @@
           <button class="btn-primary" type="submit">Сохранить</button>
           <button class="btn-ghost" type="button" data-close>Отмена</button>
           <button class="btn-ghost" type="button" data-logout>Выйти из аккаунта</button>
-        </form>`,
+        </form>
+        ${installCardHtml()}
+        ${notificationsSectionHtml()}`,
       onMount(sheet) {
         const input = $('#nick-input', sheet);
         input?.focus();
+        bindProfileExtras(sheet);
         $('[data-logout]', sheet)?.addEventListener('click', logout);
         $('#nick-form', sheet).addEventListener('submit', (e) => {
           e.preventDefault();
@@ -3270,6 +3278,389 @@
   }
 
   /* ============================================================
+   * 14b. PWA: установка, Service Worker, уведомления
+   * ============================================================ */
+  const NOTIF_EVENTS_KEY = 'nl_notif_events';
+  const NOTIF_CHAT_KEY = 'nl_notif_chat';
+  const NOTIF_FIRED_KEY = 'nl_notified';
+
+  let swReg = null;
+  let swBound = false;
+
+  const notifSupported = () => typeof window !== 'undefined' && 'Notification' in window;
+
+  function notifPermission() {
+    return notifSupported() ? Notification.permission : 'unsupported';
+  }
+
+  function notifEventsEnabled() {
+    try {
+      return localStorage.getItem(NOTIF_EVENTS_KEY) !== '0';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function notifChatMode() {
+    try {
+      const v = localStorage.getItem(NOTIF_CHAT_KEY);
+      return v === 'all' || v === 'off' ? v : 'mentions';
+    } catch (e) {
+      return 'mentions';
+    }
+  }
+
+  function notifSet(key, value) {
+    try {
+      localStorage.setItem(key, String(value));
+    } catch (e) {
+      /* приватный режим */
+    }
+  }
+
+  function notifCanSend() {
+    return notifPermission() === 'granted';
+  }
+
+  function notifStatusLabel() {
+    const p = notifPermission();
+    if (p === 'granted') return { text: 'Включены', cls: 'badge-live' };
+    if (p === 'denied') return { text: 'Заблокированы в браузере', cls: 'badge-danger' };
+    return { text: 'Не настроены', cls: 'role-member' };
+  }
+
+  /* ---------- Service Worker ---------- */
+  function handleSwMessage(event) {
+    const data = event.data || {};
+    if (data.type !== 'open-tab') return;
+    if (!state.authed) return;
+    try {
+      window.focus();
+    } catch (e) {
+      /* ignore */
+    }
+    switchTab(data.tab === 'home' ? 'home' : 'chat');
+  }
+
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    if (!swBound) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+      swBound = true;
+    }
+    // Относительный путь: работает и на GitHub Pages в подпапке.
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => {
+        swReg = reg;
+      })
+      .catch((err) => console.warn('[sw]', err));
+  }
+
+  /* ---------- Системное уведомление ---------- */
+  async function notifySystem(title, body, opts = {}) {
+    if (!notifCanSend()) return false;
+    const options = {
+      body,
+      icon: 'icon.svg',
+      badge: 'icon.svg',
+      tag: opts.tag || '',
+      renotify: !!opts.tag,
+      data: { tab: opts.tab === 'home' ? 'home' : 'chat' },
+    };
+    try {
+      const reg = swReg || (navigator.serviceWorker ? await navigator.serviceWorker.getRegistration('./') : null);
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, options);
+        return true;
+      }
+    } catch (e) {
+      console.warn('[notify] sw', e);
+    }
+    try {
+      const n = new Notification(title, options);
+      n.onclick = () => {
+        try {
+          window.focus();
+        } catch (err) {
+          /* ignore */
+        }
+        if (state.authed) switchTab(options.data.tab);
+        n.close();
+      };
+      return true;
+    } catch (e) {
+      console.warn('[notify]', e);
+      return false;
+    }
+  }
+
+  /* ---------- Отметки о сработавших напоминаниях ---------- */
+  function notifFiredList() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(NOTIF_FIRED_KEY) || '[]');
+      return Array.isArray(raw) ? raw : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function notifFired(key) {
+    return notifFiredList().includes(key);
+  }
+
+  function notifMarkFired(key) {
+    const list = notifFiredList();
+    if (!list.includes(key)) list.push(key);
+    notifSet(NOTIF_FIRED_KEY, JSON.stringify(list.slice(-100)));
+  }
+
+  function eventNotifKey(ev) {
+    return String(ev.id || `${ev.title || 'event'}|${ev.starts_at || ''}`);
+  }
+
+  /* ---------- Трекер ближайшего ивента (раз в 20 секунд) ---------- */
+  function checkEventNotifications() {
+    if (!state.authed || !notifCanSend() || !notifEventsEnabled()) return;
+    const ev = nextEvent();
+    if (!ev) return;
+    const diff = (ev.ts - Date.now()) / 60000;
+    const id = eventNotifKey(ev);
+    const title = String(ev.title || 'Ивент');
+
+    if (diff >= 14 && diff <= 15 && !notifFired(`${id}_15m`)) {
+      notifMarkFired(`${id}_15m`);
+      notifySystem('⚔️ Скоро начало', `${title} через 15 минут!`, { tag: `${id}_15m`, tab: 'home' });
+    }
+    if (diff >= 0 && diff <= 1 && !notifFired(`${id}_start`)) {
+      notifMarkFired(`${id}_start`);
+      notifySystem('🔥 Ивент начался', `${title}!`, { tag: `${id}_start`, tab: 'home' });
+    }
+  }
+
+  function startNotifTracker() {
+    stopNotifTracker();
+    state.notifTimer = setInterval(checkEventNotifications, 20000);
+  }
+
+  function stopNotifTracker() {
+    if (state.notifTimer) {
+      clearInterval(state.notifTimer);
+      state.notifTimer = null;
+    }
+  }
+
+  /* ---------- Уведомления из чата ---------- */
+  function chatNotifBody(m) {
+    if (m.text) return String(m.text).slice(0, 140);
+    if (m.media_type === 'audio') return 'Голосовое сообщение';
+    if (m.media_type === 'image' || m.media_url) return 'Фотография';
+    return 'Новое сообщение';
+  }
+
+  function notifyChatMessage(m) {
+    if (!m || !state.authed || !notifCanSend()) return;
+    if (document.hidden !== true) return;
+    const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
+    if (mine) return;
+    const mode = notifChatMode();
+    if (mode === 'off') return;
+    if (mode === 'mentions' && !isImportantMention(m.text)) return;
+    notifySystem(String(m.nick || 'Гость'), chatNotifBody(m), {
+      tag: `msg-${m.id || Date.now()}`,
+      tab: 'chat',
+    });
+  }
+
+  /* ---------- Установка приложения ---------- */
+  function isStandalone() {
+    return (
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function isIosDevice() {
+    const ua = navigator.userAgent || '';
+    return /iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  }
+
+  function installHint() {
+    if (installPrompt) return 'Нажмите кнопку — браузер предложит установить портал на главный экран.';
+    if (isIosDevice()) return 'В Safari нажмите «Поделиться» → «На экран Домой».';
+    return 'Откройте меню браузера и выберите «Установить приложение» или «На главный экран».';
+  }
+
+  function installCardHtml() {
+    if (isStandalone()) return '';
+    return `
+      <section class="mt-4 rounded-xl border border-white/10 bg-white/5 p-3">
+        <div class="flex items-center gap-2">
+          <i data-lucide="download" class="h-4 w-4 text-indigo-300"></i>
+          <p class="text-[12px] font-semibold text-slate-100">Установить как приложение</p>
+        </div>
+        <p class="mt-1 text-[10.5px] leading-snug text-slate-400">${esc(installHint())}</p>
+        <button class="btn-primary" type="button" data-install-app ${installPrompt ? '' : 'hidden'}>Установить</button>
+      </section>`;
+  }
+
+  async function promptInstall() {
+    if (!installPrompt) {
+      toast(isIosDevice() ? 'В Safari: «Поделиться» → «На экран Домой»' : 'Меню браузера → «Установить приложение»', 'info', 5200);
+      return;
+    }
+    const ev = installPrompt;
+    installPrompt = null;
+    try {
+      ev.prompt();
+      const res = await ev.userChoice;
+      if (res && res.outcome === 'accepted') toast('Устанавливаем приложение…', 'success', 3200);
+    } catch (e) {
+      console.warn('[install]', e);
+    }
+    const btn = document.querySelector('[data-install-app]');
+    if (btn) btn.hidden = true;
+  }
+
+  /* ---------- Блок «Уведомления» в окне профиля ---------- */
+  function notificationsSectionHtml() {
+    const st = notifStatusLabel();
+    const perm = notifPermission();
+    const events = notifEventsEnabled();
+    const mode = notifChatMode();
+    const hint =
+      perm === 'denied'
+        ? 'Уведомления заблокированы в настройках браузера — разрешите их вручную для этого сайта.'
+        : perm === 'granted'
+          ? 'Браузер разрешил системные уведомления для этого портала.'
+          : 'Без разрешения браузера системные уведомления не показываются.';
+    return `
+      <section id="notif-section" class="mt-4 rounded-xl border border-white/10 bg-white/5 p-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <i data-lucide="bell" class="h-4 w-4 text-indigo-300"></i>
+            <p class="text-[12px] font-semibold text-slate-100">Уведомления</p>
+          </div>
+          <span class="badge ${st.cls}">${esc(st.text)}</span>
+        </div>
+
+        <button class="btn-primary" type="button" data-notif-enable ${
+          perm === 'granted' || perm === 'unsupported' ? 'hidden' : ''
+        }>Включить уведомления</button>
+        <p class="mt-1 text-[10px] leading-snug text-slate-500">${esc(hint)}</p>
+
+        <label class="notif-row">
+          <span>
+            <span class="block text-[12px] font-semibold text-slate-200">Напоминать об ивентах</span>
+            <span class="mt-0.5 block text-[10px] text-slate-500">За 15 минут и в момент старта</span>
+          </span>
+          <input type="checkbox" id="notif-events" class="notif-check" ${events ? 'checked' : ''} />
+        </label>
+
+        <label class="fld mt-3">
+          <span>Уведомления из чата</span>
+          <select id="notif-chat" class="inp">
+            <option value="all" ${mode === 'all' ? 'selected' : ''}>Все сообщения</option>
+            <option value="mentions" ${mode === 'mentions' ? 'selected' : ''}>Только @упоминания меня и моей роли</option>
+            <option value="off" ${mode === 'off' ? 'selected' : ''}>Выключены</option>
+          </select>
+        </label>
+
+        <button class="btn-ghost" type="button" data-notif-test>Тест уведомления</button>
+      </section>`;
+  }
+
+  function bindNotifFields(sheet) {
+    const box = $('#notif-events', sheet);
+    if (box) {
+      box.addEventListener('change', () => {
+        notifSet(NOTIF_EVENTS_KEY, box.checked ? '1' : '0');
+        toast(box.checked ? 'Напоминания об ивентах включены' : 'Напоминания об ивентах выключены', 'info', 2200);
+      });
+    }
+    const sel = $('#notif-chat', sheet);
+    if (sel) {
+      sel.addEventListener('change', () => {
+        notifSet(NOTIF_CHAT_KEY, sel.value);
+        toast('Настройки уведомлений чата сохранены', 'success', 2200);
+      });
+    }
+  }
+
+  function bindProfileExtras(sheet) {
+    if (!sheet) return;
+    sheet.addEventListener('click', (e) => {
+      if (e.target.closest('[data-notif-enable]')) {
+        enableNotifications();
+        return;
+      }
+      if (e.target.closest('[data-notif-test]')) {
+        testNotification();
+        return;
+      }
+      if (e.target.closest('[data-install-app]')) promptInstall();
+    });
+    bindNotifFields(sheet);
+  }
+
+  function refreshNotificationsSection() {
+    const el = $('#notif-section');
+    if (!el) return;
+    el.outerHTML = notificationsSectionHtml();
+    icons();
+    bindNotifFields($('#modal-root'));
+  }
+
+  async function enableNotifications() {
+    if (!notifSupported()) {
+      toast('Браузер не поддерживает системные уведомления', 'error', 3600);
+      return;
+    }
+    let permission = Notification.permission;
+    if (permission !== 'granted' && permission !== 'denied') {
+      try {
+        permission = await Notification.requestPermission();
+      } catch (e) {
+        permission = Notification.permission;
+      }
+    }
+    if (permission === 'granted') {
+      if (localStorage.getItem(NOTIF_EVENTS_KEY) === null) notifSet(NOTIF_EVENTS_KEY, '1');
+      toast('Уведомления включены', 'success', 3200);
+      checkEventNotifications();
+    } else if (permission === 'denied') {
+      toast('Уведомления заблокированы в настройках браузера', 'error', 4800);
+    } else {
+      toast('Разрешение на уведомления не выдано', 'info', 3600);
+    }
+    refreshNotificationsSection();
+  }
+
+  async function testNotification() {
+    if (!notifCanSend()) {
+      toast('Сначала включите уведомления', 'error', 3000);
+      return;
+    }
+    const ok = await notifySystem('Valhalla', 'Проверка уведомлений: всё работает!', {
+      tag: 'valhalla-test',
+      tab: 'chat',
+    });
+    toast(ok ? 'Тестовое уведомление отправлено' : 'Браузер не показал уведомление', ok ? 'success' : 'error', 3400);
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installPrompt = e;
+    const btn = document.querySelector('[data-install-app]');
+    if (btn) btn.hidden = false;
+  });
+
+  window.addEventListener('appinstalled', () => {
+    installPrompt = null;
+    toast('Портал установлен на главный экран', 'success', 3600);
+  });
+
+  /* ============================================================
    * 15. Старт
    * ============================================================ */
   async function startPortal() {
@@ -3282,9 +3673,13 @@
     startTicker();
     subscribeChat();
     subscribeAuthEpoch();
+    registerServiceWorker();
+    startNotifTracker();
+    checkEventNotifications();
     purgeOldMedia().catch((err) => console.warn('[chat media purge]', err));
     refreshUnread();
     persistUi();
+    if (state.authed && /^#chat$/.test(location.hash)) switchTab('chat');
   }
 
   function showGate() {
@@ -3441,6 +3836,7 @@
       clearInterval(state.ticker);
       state.ticker = null;
     }
+    stopNotifTracker();
     state.authed = false;
     state.role = '';
     state.nick = '';
@@ -3491,6 +3887,7 @@
     bindGlobal();
     trackScroll();
     icons();
+    registerServiceWorker();
 
     $('#gate-form')?.addEventListener('submit', signIn);
     $('#gate-submit')?.addEventListener('click', (e) => {

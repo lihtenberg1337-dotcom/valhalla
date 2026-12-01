@@ -1336,3 +1336,23 @@ body.lightbox-open {
   .msg-reply,
   .msg-del { width: 28px; height: 28px; }
 }
+
+/* ---------- PWA / уведомления ---------- */
+.notif-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: rgba(30, 41, 59, 0.35);
+  cursor: pointer;
+}
+.notif-check {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: #6366f1;
+}
