@@ -248,6 +248,32 @@ create policy "demo write guides"     on public.guides     for all using (true) 
 create policy "demo write rules"      on public.rules      for all using (true) with check (true);
 create policy "demo write punishments" on public.punishments for all using (true) with check (true);
 
+-- Авто-очистка медиа в приложении обнуляет media_url у старых сообщений,
+-- поэтому нужна политика UPDATE (иначе PostgREST молча обновит 0 строк).
+drop policy if exists "public update messages" on public.messages;
+create policy "public update messages" on public.messages for update using (true) with check (true);
+
+-- ---------------------------------------------------------------------
+-- 3.5 STORAGE: бакет chat-media
+-- Чтение публичное, загрузка и удаление — anon-ключом из портала.
+-- Без политики DELETE файлы не удалятся (кнопки удаления/очистки чата).
+-- ---------------------------------------------------------------------
+
+insert into storage.buckets (id, name, public)
+values ('chat-media', 'chat-media', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists "chat-media read"   on storage.objects;
+drop policy if exists "chat-media insert" on storage.objects;
+drop policy if exists "chat-media delete" on storage.objects;
+
+create policy "chat-media read" on storage.objects
+  for select using (bucket_id = 'chat-media');
+create policy "chat-media insert" on storage.objects
+  for insert with check (bucket_id = 'chat-media');
+create policy "chat-media delete" on storage.objects
+  for delete using (bucket_id = 'chat-media');
+
 -- ---------------------------------------------------------------------
 -- 4. ГРАНТЫ
 -- Supabase обычно выдаёт их сам, но если таблицы созданы в обход

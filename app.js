@@ -909,6 +909,7 @@
 
   async function deleteMessage(id) {
     if (!canCap('chatmod') || !id) return;
+    const target = (state.messages || []).find((m) => String(m.id) === String(id));
     if (DEMO || String(id).startsWith('local-')) {
       state.messages = state.messages.filter((m) => String(m.id) !== String(id));
       render();
@@ -916,6 +917,9 @@
       return;
     }
     if (!confirm('Удалить это сообщение?')) return;
+    stopVoiceInMessage(id);
+    // Сначала файл из бакета: после удаления строки ссылка на него потеряется.
+    if (target && target.media_url) await deleteStorageFileByUrl(target.media_url);
     // PostgREST при RLS-блокировке отвечает 200 и не трогает строки,
     // поэтому просим вернуть удалённые строки и проверяем их количество.
     const { data, error } = await sb.from('messages').delete().eq('id', id).select('id');
@@ -1059,6 +1063,144 @@
   const IMAGE_QUALITY = 0.8;
   const REC_MAX_SECONDS = 120;
 
+  // Путь файла в бакете из публичной ссылки Supabase Storage.
+  function storagePathFromUrl(publicUrl) {
+    const s = String(publicUrl || '');
+    const markers = [
+      `/storage/v1/object/public/${CHAT_BUCKET}/`,
+      `/storage/v1/object/sign/${CHAT_BUCKET}/`,
+      `/storage/v1/object/authenticated/${CHAT_BUCKET}/`,
+    ];
+    for (const marker of markers) {
+      const i = s.indexOf(marker);
+      if (i !== -1) {
+        return decodeURIComponent(s.slice(i + marker.length).split('?')[0].split('#')[0]);
+      }
+    }
+    return '';
+  }
+
+  async function deleteStorageFileByUrl(publicUrl) {
+    const path = storagePathFromUrl(publicUrl);
+    if (!path || DEMO || !sb) return false;
+    const { error } = await sb.storage.from(CHAT_BUCKET).remove([path]);
+    if (error) {
+      console.warn('[chat media remove]', path, error.message);
+      return false;
+    }
+    return true;
+  }
+
+  // Supabase отдаёт папки элементами без id — обходим их рекурсивно.
+  async function listChatFiles(prefix, depth) {
+    if (!sb) return [];
+    const dir = prefix || '';
+    const level = depth || 0;
+    const { data, error } = await sb.storage
+      .from(CHAT_BUCKET)
+      .list(dir, { limit: 1000, sortBy: { column: 'name', order: 'asc' } });
+    if (error) throw new Error(error.message || 'ошибка Storage');
+    const files = [];
+    for (const item of data || []) {
+      const path = dir ? `${dir}/${item.name}` : item.name;
+      if (item.id) files.push(path);
+      else if (level < 4) files.push(...(await listChatFiles(path, level + 1)));
+    }
+    return files;
+  }
+
+  async function removeChatFiles(paths) {
+    if (!sb || !paths || !paths.length) return 0;
+    let removed = 0;
+    for (let i = 0; i < paths.length; i += 100) {
+      const chunk = paths.slice(i, i + 100);
+      const { data, error } = await sb.storage.from(CHAT_BUCKET).remove(chunk);
+      if (error) {
+        console.warn('[chat media clear]', error.message);
+        continue;
+      }
+      removed += (data || []).length || chunk.length;
+    }
+    return removed;
+  }
+
+  /* ---------- Авто-очистка старых медиа (лимит Storage 1 ГБ) ---------- */
+  const MEDIA_TTL_DAYS = 7;
+  const MEDIA_PURGE_KEY = 'nl_media_purge_at';
+  const MEDIA_PURGE_EVERY = 6 * 60 * 60 * 1000;
+
+  function canPurgeMedia() {
+    return ['elder', 'leader', 'dev'].includes(String(state.role || ''));
+  }
+
+  // Удаляет файлы медиа старше 7 дней. Сообщение без текста удаляется целиком,
+  // сообщение с подписью остаётся, но без media_url.
+  async function purgeOldMedia(force) {
+    if (DEMO || !sb || !canPurgeMedia()) return 0;
+    if (!force) {
+      const last = Number(localStorage.getItem(MEDIA_PURGE_KEY) || 0);
+      if (last && Date.now() - last < MEDIA_PURGE_EVERY) return 0;
+    }
+    localStorage.setItem(MEDIA_PURGE_KEY, String(Date.now()));
+
+    const cutoff = new Date(Date.now() - MEDIA_TTL_DAYS * 86400000).toISOString();
+    const { data, error } = await sb
+      .from('messages')
+      .select('id, text, media_url, created_at')
+      .not('media_url', 'is', null)
+      .lt('created_at', cutoff)
+      .limit(200);
+    if (error) {
+      console.warn('[chat media purge]', error.message);
+      return 0;
+    }
+    if (!data || !data.length) return 0;
+
+    const dropIds = [];
+    const clearIds = [];
+    for (const m of data) {
+      await deleteStorageFileByUrl(m.media_url);
+      if (String(m.text || '').trim()) clearIds.push(m.id);
+      else dropIds.push(m.id);
+    }
+
+    if (clearIds.length) {
+      const { data: upd, error: updErr } = await sb
+        .from('messages')
+        .update({ media_url: null, media_type: null })
+        .in('id', clearIds)
+        .select('id');
+      // PostgREST при RLS-блокировке отвечает 200 и обновляет 0 строк.
+      if (updErr || !upd || !upd.length) {
+        console.warn('[chat media purge update]', updErr ? updErr.message : 'RLS блокирует UPDATE в messages');
+        // Нет политики UPDATE — удаляем сообщения целиком, иначе в чате
+        // останутся ссылки на уже удалённые файлы.
+        const { data: fb, error: fbErr } = await sb.from('messages').delete().in('id', clearIds).select('id');
+        if (fbErr) console.warn('[chat media purge fallback]', fbErr.message);
+        else if (fb && fb.length) {
+          dropIds.push(...clearIds);
+          clearIds.length = 0;
+        }
+      }
+    }
+    if (dropIds.length) {
+      const { error: delErr } = await sb.from('messages').delete().in('id', dropIds);
+      if (delErr) console.warn('[chat media purge delete]', delErr.message);
+    }
+
+    const dropSet = new Set(dropIds.map(String));
+    state.messages = (state.messages || []).filter((m) => !dropSet.has(String(m.id)));
+    state.messages.forEach((m) => {
+      if (clearIds.some((id) => String(id) === String(m.id))) {
+        m.media_url = null;
+        m.media_type = null;
+      }
+    });
+    if (state.tab === 'chat') render();
+    console.info(`[chat media purge] файлов: ${data.length}, сообщений удалено: ${dropIds.length}`);
+    return data.length;
+  }
+
   // Уменьшаем картинку до 1280px по длинной стороне и жмём в JPEG 0.8.
   function compressImage(file) {
     return new Promise((resolve, reject) => {
@@ -1135,9 +1277,203 @@
       return `<img src="${url}" alt="Картинка" loading="lazy" class="chat-media-img mt-1.5 max-h-60 w-full cursor-pointer rounded-xl object-cover" data-lightbox="${url}" />`;
     }
     if (m.media_type === 'audio') {
-      return `<audio controls preload="metadata" class="chat-audio mt-1.5 h-9 w-full max-w-[240px]" src="${url}"></audio>`;
+      const bars = voiceBars(m.id)
+        .map((h) => `<span class="voice-bar" style="height:${h}%"></span>`)
+        .join('');
+      return `
+        <div class="voice mt-1.5" data-voice data-src="${url}" data-duration="0">
+          <button class="voice-play" type="button" data-voice-play aria-label="Воспроизвести" title="Воспроизвести">
+            <i data-lucide="play"></i>
+          </button>
+          <div class="voice-wave" data-voice-wave role="slider" tabindex="0"
+               aria-label="Перемотка записи" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">${bars}</div>
+          <span class="voice-time" data-voice-time>0:00</span>
+          <button class="voice-rate" type="button" data-voice-rate aria-label="Скорость воспроизведения" title="Скорость">1x</button>
+        </div>`;
     }
     return '';
+  }
+
+  /* ---------- Плеер голосовых в стиле ВК ---------- */
+  // Один общий <audio> на всю страницу: одновременно играет только одно ГС.
+  let voiceAudio = null;
+  let voiceWrap = null;
+  let voiceSeek = null; // доля, которую применим после загрузки метаданных
+  const VOICE_RATES = [1, 1.5, 2];
+
+  // Детерминированная «волна» по id сообщения: у каждого ГС свой рисунок.
+  function voiceBars(id) {
+    let h = 2166136261;
+    const s = String(id == null ? 'voice' : id);
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    let x = (h >>> 0) || 1;
+    const out = [];
+    for (let i = 0; i < 26; i++) {
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+      out.push(24 + ((x >>> 15) % 77)); // высота 24–100 %
+    }
+    return out;
+  }
+
+  function voiceClock(sec) {
+    const total = Math.max(0, Math.round(Number(sec) || 0));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  function ensureVoiceAudio() {
+    if (voiceAudio) return voiceAudio;
+    const el = new Audio();
+    el.preload = 'metadata';
+    el.addEventListener('loadedmetadata', () => {
+      const wrap = voiceWrap;
+      if (!wrap) return;
+      const dur = Number.isFinite(el.duration) ? el.duration : 0;
+      wrap.dataset.duration = String(dur);
+      if (voiceSeek != null && dur) {
+        el.currentTime = Math.max(0, Math.min(dur, voiceSeek * dur));
+        voiceSeek = null;
+      }
+      paintVoice(wrap);
+    });
+    el.addEventListener('timeupdate', () => {
+      if (voiceWrap) paintVoice(voiceWrap);
+    });
+    el.addEventListener('play', () => {
+      if (voiceWrap) voiceIcons(voiceWrap, true);
+    });
+    el.addEventListener('pause', () => {
+      if (!voiceWrap) return;
+      voiceIcons(voiceWrap, false);
+      paintVoice(voiceWrap);
+    });
+    el.addEventListener('ended', () => {
+      const wrap = voiceWrap;
+      if (!wrap) return;
+      el.currentTime = 0;
+      voiceIcons(wrap, false);
+      paintVoice(wrap);
+    });
+    voiceAudio = el;
+    return el;
+  }
+
+  function voiceIcons(wrap, playing) {
+    if (!wrap) return;
+    wrap.classList.toggle('playing', !!playing);
+    const btn = wrap.querySelector('[data-voice-play]');
+    if (!btn) return;
+    btn.setAttribute('aria-label', playing ? 'Пауза' : 'Воспроизвести');
+    btn.title = playing ? 'Пауза' : 'Воспроизвести';
+    btn.innerHTML = `<i data-lucide="${playing ? 'pause' : 'play'}"></i>`;
+    icons();
+  }
+
+  function paintVoice(wrap) {
+    if (!wrap) return;
+    const active = !!voiceAudio && voiceWrap === wrap;
+    const dur = active && Number.isFinite(voiceAudio.duration) ? voiceAudio.duration : Number(wrap.dataset.duration || 0);
+    const cur = active ? voiceAudio.currentTime : 0;
+    const ratio = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+    const bars = wrap.querySelectorAll('.voice-bar');
+    const lit = Math.round(ratio * bars.length);
+    bars.forEach((bar, i) => bar.classList.toggle('on', i < lit));
+    const time = wrap.querySelector('[data-voice-time]');
+    if (time) time.textContent = voiceClock(dur > 0 ? Math.max(0, dur - cur) : 0);
+    const wave = wrap.querySelector('[data-voice-wave]');
+    if (wave) wave.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+  }
+
+  function stopVoice() {
+    if (voiceAudio) {
+      try {
+        voiceAudio.pause();
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    if (voiceWrap) {
+      voiceIcons(voiceWrap, false);
+      paintVoice(voiceWrap);
+    }
+  }
+
+  function stopVoiceInMessage(id) {
+    if (!voiceWrap) return;
+    const msg = voiceWrap.closest('[data-id]');
+    if (msg && String(msg.dataset.id) === String(id)) stopVoice();
+  }
+
+  function toggleVoice(wrap) {
+    if (!wrap) return;
+    const url = wrap.dataset.src || '';
+    if (!url) return;
+    const el = ensureVoiceAudio();
+
+    if (voiceWrap === wrap) {
+      if (el.paused) {
+        el.play().catch((err) => {
+          console.warn('[voice play]', err);
+          toast('Не удалось воспроизвести запись', 'error');
+        });
+      } else {
+        el.pause();
+      }
+      return;
+    }
+
+    // Новое ГС ставит предыдущее на паузу.
+    if (voiceWrap) {
+      const prev = voiceWrap;
+      try {
+        el.pause();
+      } catch (e) {
+        /* ignore */
+      }
+      voiceIcons(prev, false);
+      paintVoice(prev);
+    }
+
+    voiceWrap = wrap;
+    voiceSeek = null;
+    el.src = url;
+    el.playbackRate = Number(wrap.dataset.rate || 1);
+    paintVoice(wrap);
+    el.play().catch((err) => {
+      console.warn('[voice play]', err);
+      toast('Не удалось воспроизвести запись', 'error');
+    });
+  }
+
+  function seekVoice(wrap, ratio) {
+    if (!wrap) return;
+    const el = ensureVoiceAudio();
+    const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+
+    if (voiceWrap !== wrap) {
+      toggleVoice(wrap);
+      voiceSeek = r; // применим после loadedmetadata
+      return;
+    }
+
+    const dur = Number.isFinite(el.duration) ? el.duration : 0;
+    if (dur > 0) {
+      el.currentTime = Math.max(0, Math.min(dur - 0.05, r * dur));
+      paintVoice(wrap);
+    }
+  }
+
+  function nextVoiceRate(wrap) {
+    if (!wrap) return;
+    const cur = Number(wrap.dataset.rate || 1);
+    const idx = VOICE_RATES.indexOf(cur);
+    const next = VOICE_RATES[(idx + 1) % VOICE_RATES.length];
+    wrap.dataset.rate = String(next);
+    const btn = wrap.querySelector('[data-voice-rate]');
+    if (btn) btn.textContent = `${next}x`;
+    if (voiceWrap === wrap && voiceAudio) voiceAudio.playbackRate = next;
   }
 
   function openLightbox(url) {
@@ -2243,6 +2579,16 @@
       return;
     }
 
+    stopVoice();
+    // Storage: удаляем все файлы бакета до очистки таблицы.
+    let removedFiles = 0;
+    try {
+      removedFiles = await removeChatFiles(await listChatFiles());
+    } catch (err) {
+      console.warn('[chat media clear]', err);
+      toast(`Storage не очищен: ${err.message}. Сообщения удалим, файлы останутся.`, 'error', 6500);
+    }
+
     // Удаляем все строки и просим вернуть их id: так видно реальное количество.
     const { data, error } = await sb.from('messages').delete().not('id', 'is', null).select('id');
     if (error) {
@@ -2267,7 +2613,7 @@
     }
 
     state.messages = [];
-    toast(`Чат очищен: удалено сообщений — ${deleted}`, 'success');
+    toast(`Чат очищен: сообщений — ${deleted}, файлов — ${removedFiles}`, 'success', 4200);
     renderAdminBody($('#admin-body'));
     if (state.tab === 'chat') render();
   }
@@ -2506,9 +2852,34 @@
         openLightbox(media.dataset.lightbox);
         return;
       }
+      const vPlay = e.target.closest('[data-voice-play]');
+      if (vPlay) {
+        toggleVoice(vPlay.closest('[data-voice]'));
+        return;
+      }
+      const vRate = e.target.closest('[data-voice-rate]');
+      if (vRate) {
+        nextVoiceRate(vRate.closest('[data-voice]'));
+        return;
+      }
+      const vWave = e.target.closest('[data-voice-wave]');
+      if (vWave) {
+        const rect = vWave.getBoundingClientRect();
+        if (rect.width) seekVoice(vWave.closest('[data-voice]'), (e.clientX - rect.left) / rect.width);
+        return;
+      }
       if (e.target.closest('#lightbox-close') || e.target.id === 'lightbox') closeLightbox();
     });
     document.addEventListener('keydown', (e) => {
+      const wave = e.target.closest && e.target.closest('[data-voice-wave]');
+      if (wave && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        const wrap = wave.closest('[data-voice]');
+        const el = voiceWrap === wrap ? voiceAudio : null;
+        const dur = el && Number.isFinite(el.duration) ? el.duration : 0;
+        if (dur) seekVoice(wrap, (el.currentTime + (e.key === 'ArrowRight' ? 5 : -5)) / dur);
+        return;
+      }
       if (e.key !== 'Escape') return;
       closeLightbox();
       if (recording) cancelRecording();
@@ -2657,6 +3028,7 @@
     startTicker();
     subscribeChat();
     subscribeAuthEpoch();
+    purgeOldMedia().catch((err) => console.warn('[chat media purge]', err));
     refreshUnread();
     persistUi();
   }
@@ -2800,6 +3172,7 @@
   function resetSession() {
     if (recording) cancelRecording({ quiet: true });
     if (state.pendingImage) clearImagePreview();
+    stopVoice();
     if (state.channel) {
       try { state.channel.unsubscribe(); } catch (e) { /* ignore */ }
       state.channel = null;

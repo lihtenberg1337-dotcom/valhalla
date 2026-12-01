@@ -594,8 +594,92 @@ body::before {
   max-width: 100%;
   display: block;
 }
-.chat-audio {
-  accent-color: #6366f1;
+/* Голосовое сообщение: компактный плеер в стиле ВК */
+.voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 264px;
+  padding: 6px 8px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: rgba(148, 163, 184, 0.06);
+}
+.voice-play {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(150deg, #6366f1, #818cf8);
+  color: #fff;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+.voice-play svg {
+  width: 16px;
+  height: 16px;
+}
+.voice-play:hover {
+  filter: brightness(1.08);
+}
+.voice-play:active {
+  transform: scale(0.92);
+}
+.voice-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.voice-wave:focus-visible {
+  outline: 2px solid rgba(129, 140, 248, 0.6);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.voice-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 999px;
+  background: #475569;
+  transition: background 0.15s linear;
+}
+.voice-bar.on {
+  background: #818cf8;
+}
+.voice-time {
+  flex-shrink: 0;
+  min-width: 26px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  text-align: right;
+  color: #94a3b8;
+}
+.voice-rate {
+  flex-shrink: 0;
+  min-width: 26px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.08);
+  color: #a5b4fc;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.voice-rate:hover {
+  border-color: rgba(129, 140, 248, 0.45);
+}
+.voice.playing .voice-bar {
+  transition: background 0.1s linear;
 }
 .lightbox {
   position: fixed;
