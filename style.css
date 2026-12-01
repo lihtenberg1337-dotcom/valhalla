@@ -1349,6 +1349,45 @@ body.lightbox-open {
 }
 
 /* ---------- PWA / уведомления ---------- */
+.guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: rgba(30, 41, 59, 0.35);
+  color: #cbd5e1;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.guide-step-num {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.18);
+  color: #c7d2fe;
+  font-size: 11px;
+  font-weight: 700;
+}
+.guide-hint {
+  margin: 0 0 12px;
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1.45;
+}
 .notif-row {
   display: flex;
   align-items: center;

@@ -3555,6 +3555,65 @@
     if (btn) btn.hidden = true;
   }
 
+  /* ---------- Подсказка «установи на экран телефона» при первом входе ---------- */
+  const INSTALL_GUIDE_KEY = 'nl_install_guide_seen';
+
+  function installGuideHtml() {
+    const ios = isIosDevice();
+    const steps = ios
+      ? [
+          'Нажмите кнопку «Поделиться» (квадрат со стрелкой вверх) внизу экрана Safari.',
+          'Выберите в меню «На экран Домой» и нажмите «Добавить».',
+          'Откройте приложение с рабочего стола и включите уведомления в профиле (нажав на свой ник).',
+        ]
+      : [
+          installPrompt
+            ? 'Нажмите кнопку «Установить приложение» ниже.'
+            : 'Нажмите меню браузера (⋮) и выберите «Установить приложение» / «Добавить на главный экран».',
+          'Подтвердите установку — иконка Valhalla появится на главном экране.',
+          'Откройте приложение с рабочего стола и включите уведомления в профиле (нажав на свой ник).',
+        ];
+    const action = ios
+      ? ''
+      : installPrompt
+        ? '<button class="btn-primary" type="button" data-install-app>Установить приложение</button>'
+        : '<p class="guide-hint">Меню браузера (⋮) → «Установить приложение» / «Добавить на главный экран», затем включите уведомления в профиле.</p>';
+    return `
+      <ol class="guide-steps">${steps
+        .map((s, i) => `<li class="guide-step"><span class="guide-step-num">${i + 1}</span><div>${esc(s)}</div></li>`)
+        .join('')}</ol>
+      ${action}
+      <button class="btn-primary" type="button" data-install-guide-close>Понятно, закрыть</button>`;
+  }
+
+  function maybeShowInstallGuide() {
+    try {
+      if (localStorage.getItem(INSTALL_GUIDE_KEY) === '1') return;
+    } catch (e) {
+      /* localStorage недоступен — просто не показываем */
+      return;
+    }
+    if (isStandalone()) return;
+    if (window.matchMedia && window.matchMedia('(min-width: 1024px)').matches) return;
+    try {
+      localStorage.setItem(INSTALL_GUIDE_KEY, '1');
+    } catch (e) {
+      /* ignore */
+    }
+    openSheet({
+      title: 'Установи Valhalla на экран телефона',
+      subtitle: 'Быстрый доступ в один тап и стабильные уведомления об ивентах и чате.',
+      iconName: 'smartphone',
+      body: installGuideHtml(),
+      onMount(sheet) {
+        sheet.addEventListener('click', (e) => {
+          if (e.target.closest('[data-install-guide-close]')) closeModal();
+          else if (e.target.closest('[data-install-app]')) promptInstall();
+        });
+      },
+    });
+  }
+
   /* ---------- Блок «Уведомления» в окне профиля ---------- */
   function notificationsSectionHtml() {
     const st = notifStatusLabel();
@@ -3837,6 +3896,7 @@
       closeModal();
       toast(`Добро пожаловать, ${state.nick}`, 'success');
       await startPortal();
+      maybeShowInstallGuide();
     } catch (error) {
       console.error('[sign in] portal', error);
       const msg = String(error?.message || error || 'неизвестная ошибка');
@@ -3917,7 +3977,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.3.0');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.3.1');
     });
 
     bindGlobal();
