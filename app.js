@@ -547,12 +547,34 @@
   }
 
   function updateRoleBadge() {
+    updateSideProfile();
     const el = $('#role-badge');
     if (!el) return;
     const r = myRole();
     el.className = r ? `badge role-pill role-${state.role}` : 'badge role-pill hidden';
     el.textContent = r ? r.short || r.label : '';
     el.title = r ? `Доступ: ${r.label}` : '';
+  }
+
+  /* ---------- Десктопная колонка: профиль и доступ к админке ---------- */
+  function updateSideProfile() {
+    const nick = String(state.nick || '').trim();
+    const avatar = $('#side-avatar');
+    if (avatar) avatar.textContent = nick ? nick.charAt(0).toUpperCase() : '?';
+    const nickEl = $('#side-nick');
+    if (nickEl) nickEl.textContent = nick || 'Гость';
+    const roleEl = $('#side-role');
+    if (roleEl) roleEl.textContent = myRole() ? myRole().label : 'Участник';
+    const adminBtn = $('#admin-btn-desk');
+    if (adminBtn) adminBtn.hidden = !myRole();
+  }
+
+  /* ---------- Высота шапки с учётом выреза (--hdr) ---------- */
+  function syncHeaderHeight() {
+    const header = $('header.app-header');
+    if (!header) return;
+    const h = Math.round(header.getBoundingClientRect().height);
+    if (h > 0) document.documentElement.style.setProperty('--hdr', `${h}px`);
   }
 
   function applyPortalHeader() {
@@ -2084,7 +2106,9 @@
     // На вкладке «Чат» страница не скроллится: двигается только список сообщений.
     document.body.classList.toggle('is-chat', !ban && !state.loading && state.tab === 'chat');
 
-    $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
+    $$('.tab-btn, .side-btn[data-tab]').forEach((b) =>
+      b.classList.toggle('active', b.dataset.tab === state.tab)
+    );
     icons();
 
     if (state.tab === 'home' && !ban) renderCountdown();
@@ -2094,6 +2118,7 @@
     }
     updateUnreadBadge();
     updateOnline();
+    updateSideProfile();
   }
 
   function startTicker() {
@@ -2171,6 +2196,7 @@
           state.nick = v;
           localStorage.setItem('nl_nick', v);
           $('#nick-label').textContent = v;
+          updateSideProfile();
           closeModal();
           toast(`Ник сохранён: ${v}`, 'success');
           if (state.tab === 'chat') render();
@@ -2962,7 +2988,7 @@
    * 14. Делегирование событий
    * ============================================================ */
   function bindGlobal() {
-    $$('.tab-btn').forEach((btn) =>
+    $$('.tab-btn, .side-btn[data-tab]').forEach((btn) =>
       btn.addEventListener('click', () => {
         if (state.tab === btn.dataset.tab) {
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2975,6 +3001,8 @@
 
     $('#nick-btn')?.addEventListener('click', askNick);
     $('#admin-btn')?.addEventListener('click', openAdmin);
+    $('#admin-btn-desk')?.addEventListener('click', openAdmin);
+    $('#side-logout')?.addEventListener('click', logout);
 
     // Делегирование кликов внутри view
     $('#view')?.addEventListener('click', (e) => {
@@ -3274,12 +3302,12 @@
   }
 
   function updateUnreadBadge() {
-    const el = $('#chat-badge');
-    if (!el) return;
     const n = state.unread || 0;
-    el.textContent = n > 9 ? '9+' : String(n);
-    el.classList.toggle('hidden', n === 0);
-    el.hidden = n === 0;
+    $$('[data-unread-badge]').forEach((el) => {
+      el.textContent = n > 9 ? '9+' : String(n);
+      el.classList.toggle('hidden', n === 0);
+      el.hidden = n === 0;
+    });
   }
 
   /* ============================================================
@@ -3889,10 +3917,14 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.2.1');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.3.0');
     });
 
     bindGlobal();
+    syncHeaderHeight();
+    window.addEventListener('resize', syncHeaderHeight);
+    window.addEventListener('orientationchange', syncHeaderHeight);
+    window.addEventListener('load', syncHeaderHeight);
     trackScroll();
     icons();
     registerServiceWorker();

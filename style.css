@@ -34,8 +34,9 @@ select,
   --bg: #090d16;
   --panel: #0f172a;
   --line: rgba(148, 163, 184, 0.12);
-  /* Высота шапки: py-3 (24px) + аватар h-10 (40px) + бордер */
-  --hdr: 65px;
+  /* Высота шапки: отступы 12+12px + аватар h-10 (40px) + бордер + вырез экрана.
+     app.js пересчитывает --hdr по реальной высоте header. */
+  --hdr: calc(65px + env(safe-area-inset-top, 0px));
 }
 
 html,
@@ -110,7 +111,7 @@ body::before {
   inset-inline: 0;
   bottom: 0;
   z-index: 40;
-  padding: 0 12px calc(10px + env(safe-area-inset-bottom));
+  padding: 0 12px calc(8px + env(safe-area-inset-bottom, 0px));
   pointer-events: none;
 }
 .tabbar-inner {
@@ -1455,5 +1456,221 @@ body.is-chat .app-version-fixed {
   body textarea,
   body select {
     font-size: 16px;
+  }
+}
+/* =====================================================================
+   Безопасные зоны: вырезы, Dynamic Island, полоса жестов
+   ===================================================================== */
+.app-header-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 28rem;
+  margin-inline: auto;
+  /* Контент шапки всегда ниже часов, батареи и выреза камеры */
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
+}
+
+/* Отступ под мобильный таб-бар */
+.app-main {
+  padding-bottom: 8rem;
+}
+
+/* Боковое меню — только для десктопа */
+.side-nav {
+  display: none;
+}
+
+/* =====================================================================
+   Десктопный интерфейс (>= 1024px): сетка с меню справа в стиле ВК
+   ===================================================================== */
+@media (min-width: 1024px) {
+  .app-header-inner {
+    max-width: 64rem;
+  }
+
+  .app-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 260px;
+    align-items: start;
+    gap: 20px;
+    max-width: 64rem;
+    margin: 0 auto;
+    padding: 16px 16px 32px;
+  }
+
+  .app-main {
+    min-width: 0;
+    padding-bottom: 0;
+  }
+
+  /* Нижняя мобильная навигация на ПК не нужна */
+  .tabbar {
+    display: none;
+  }
+
+  .side-nav {
+    position: sticky;
+    top: calc(var(--hdr) + 16px);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .side-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 1.1rem;
+    background: linear-gradient(160deg, rgba(30, 41, 59, 0.55), rgba(15, 23, 42, 0.85));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .side-title {
+    margin: 2px 8px 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #64748b;
+  }
+
+  .side-btn {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: 0.85rem;
+    background: transparent;
+    color: #94a3b8;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+  }
+  .side-btn[hidden] {
+    display: none;
+  }
+  .side-btn svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+  .side-btn:hover {
+    background: rgba(148, 163, 184, 0.08);
+    color: #e2e8f0;
+  }
+  .side-btn.active {
+    border-color: rgba(99, 102, 241, 0.35);
+    background: linear-gradient(180deg, rgba(99, 102, 241, 0.24), rgba(99, 102, 241, 0.08));
+    color: #e0e7ff;
+  }
+  .side-btn-admin {
+    margin-top: 6px;
+    color: #a5b4fc;
+    box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.12);
+  }
+
+  .side-badge {
+    margin-left: auto;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #ef4444;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+  }
+  .side-badge[hidden] {
+    display: none;
+  }
+
+  .side-profile-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 4px 8px;
+  }
+  .side-nick {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #e2e8f0;
+  }
+  .side-role {
+    margin-top: 2px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #64748b;
+  }
+  .side-logout {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 9px;
+    border: 1px solid var(--line);
+    border-radius: 0.8rem;
+    background: transparent;
+    color: #94a3b8;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .side-logout:hover {
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.4);
+  }
+  .side-logout svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  /* Чат — высокая панель в левой колонке, ввод внизу колонки */
+  body.is-chat,
+  body.is-chat #app {
+    height: auto;
+    overflow: visible;
+  }
+  body.is-chat #view {
+    padding-bottom: 0;
+    overflow: visible;
+  }
+  .chat-screen {
+    position: relative;
+    inset: auto;
+    height: calc(100dvh - var(--hdr) - 48px);
+    max-width: none;
+    margin: 0;
+    padding: 16px 16px 0;
+    border: 1px solid var(--line);
+    border-radius: 1.1rem;
+  }
+  .chat-dock {
+    margin-inline: -16px;
+    padding: 8px 16px 12px;
+    border-radius: 0 0 1.1rem 1.1rem;
+  }
+
+  .app-version-fixed {
+    inset: auto auto calc(10px + env(safe-area-inset-bottom, 0px)) 12px;
+    text-align: left;
   }
 }
