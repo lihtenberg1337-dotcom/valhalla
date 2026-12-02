@@ -325,6 +325,37 @@
   /* ============================================================
    * 3. Загрузка данных
    * ============================================================ */
+  // Фоновые сообщения могут прийти позже realtime-событий — склеиваем без дублей.
+  function mergeMessages(list) {
+    const seen = new Set();
+    const merged = [];
+    [...(list || []), ...(state.messages || [])].forEach((m) => {
+      if (!m || seen.has(m.id)) return;
+      seen.add(m.id);
+      merged.push(m);
+    });
+    merged.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
+    state.messages = merged.slice(-200);
+  }
+
+  // После фоновой догрузки обновляем только то, что реально изменилось.
+  function renderAfterBackgroundLoad() {
+    if (!state.authed) return;
+    if (state.tab === 'chat' && $('#chat-scroll')) {
+      renderMessages();
+      const count = $('#chat-count');
+      if (count) count.textContent = String(state.messages.length);
+      refreshUnread();
+      return;
+    }
+    if (state.tab === 'home') {
+      refreshUnread();
+      return;
+    }
+    render();
+    refreshUnread();
+  }
+
   async function loadAll() {
     state.loading = true;
     state.dbError = '';
@@ -342,37 +373,56 @@
       return;
     }
 
-    const queries = {
-      members: sb.from('members').select('id, nick, role, created_at').order('nick', { ascending: true }),
-      cw_roster: sb.from('cw_roster').select('*').order('group_type').order('position'),
-      promocodes: sb.from('promocodes').select('*').order('created_at', { ascending: false }),
-      events: sb.from('events').select('*').order('starts_at', { ascending: true }),
-      guides: sb.from('guides').select('*').order('created_at', { ascending: true }),
-      rules: sb.from('rules').select('*').order('order_index', { ascending: true }),
-      messages: sb.from('messages').select('*').order('created_at', { ascending: false }).limit(80),
-      punishments: sb.from('punishments').select('*').order('created_at', { ascending: false }).limit(200),
+    const keyMap = { cw_roster: 'cw', promocodes: 'promos' };
+    const tableErrors = [];
+
+    const applyResults = (keys, results) => {
+      const errors = [];
+      results.forEach((res, i) => {
+        const key = keyMap[keys[i]] || keys[i];
+        if (!res || res.error) {
+          const msg = (res && res.error && res.error.message) || 'нет ответа';
+          console.warn(`[supabase] ${key}:`, msg);
+          // punishments — опциональная таблица: пока её нет, портал работает без наказаний
+          if (key !== 'punishments') errors.push(msg);
+          return;
+        }
+        state[key] = res.data || [];
+      });
+      return errors;
     };
 
-    const keys = Object.keys(queries);
-    const results = await Promise.all(keys.map((k) => queries[k]));
-    const keyMap = { cw_roster: 'cw', promocodes: 'promos' };
-
-    const errors = [];
-    results.forEach((res, i) => {
-      const key = keyMap[keys[i]] || keys[i];
-      if (res.error) {
-        console.warn(`[supabase] ${key}:`, res.error.message);
-        // punishments — опциональная таблица: пока её нет, портал работает без наказаний
-        if (key !== 'punishments') errors.push(res.error.message);
-        return;
-      }
-      state[key] = res.data || [];
-    });
-    state.dbError = errors[0] || '';
-
-    state.messages = (state.messages || []).slice().reverse();
-    state.loading = false;
+    // 1. Критичные данные стартового экрана — их ждём, чтобы быстро открыть портал.
+    const critical = {
+      members: sb.from('members').select('id, nick, role, created_at').order('nick', { ascending: true }),
+      promocodes: sb.from('promocodes').select('*').order('created_at', { ascending: false }),
+      events: sb.from('events').select('*').order('starts_at', { ascending: true }),
+    };
+    const criticalKeys = Object.keys(critical);
+    const criticalResults = await Promise.all(criticalKeys.map((k) => critical[k]));
+    tableErrors.push(...applyResults(criticalKeys, criticalResults));
+    state.dbError = tableErrors[0] || '';
     syncRoleFromDb();
+    state.loading = false;
+
+    // 2. Остальные таблицы догружаем в фоне — экран уже разблокирован.
+    const background = {
+      guides: sb.from('guides').select('*').order('created_at', { ascending: true }),
+      rules: sb.from('rules').select('*').order('order_index', { ascending: true }),
+      cw_roster: sb.from('cw_roster').select('*').order('group_type').order('position'),
+      // Только последние 50 сообщений: не выкачиваем всю историю чата при входе.
+      messages: sb.from('messages').select('*').order('created_at', { ascending: false }).limit(50),
+      punishments: sb.from('punishments').select('*').order('created_at', { ascending: false }).limit(200),
+    };
+    const backgroundKeys = Object.keys(background);
+    Promise.all(backgroundKeys.map((k) => background[k]))
+      .then((results) => {
+        tableErrors.push(...applyResults(backgroundKeys, results));
+        state.dbError = state.dbError || tableErrors[0] || '';
+        mergeMessages((state.messages || []).slice().reverse());
+        renderAfterBackgroundLoad();
+      })
+      .catch((err) => console.warn('[supabase background]', err));
   }
 
   async function reload(table) {
@@ -1984,6 +2034,43 @@
       });
   }
 
+
+  // Мобильные браузеры рвут WebSocket при сворачивании — поднимаем каналы обратно.
+  function reviveRealtimeChannels() {
+    if (DEMO || !sb || !state.authed) return;
+    const dead = (ch) => !ch || ch.state === 'closed' || ch.state === 'errored' || ch.state === 'leaving';
+    const chatDown = dead(state.channel);
+    const epochDown = dead(state.epochChannel);
+    if (!chatDown && !epochDown) return;
+    try {
+      if (typeof sb.realtime?.connect === 'function') sb.realtime.connect();
+    } catch (e) {
+      console.warn('[realtime] connect', e);
+    }
+    if (chatDown) {
+      if (state.channel) {
+        try { state.channel.unsubscribe(); } catch (e) { /* ignore */ }
+      }
+      state.channel = null;
+      subscribeChat();
+    }
+    if (epochDown) {
+      if (state.epochChannel) {
+        try { state.epochChannel.unsubscribe(); } catch (e) { /* ignore */ }
+      }
+      state.epochChannel = null;
+      subscribeAuthEpoch();
+    }
+  }
+
+  // Возврат в приложение: живой realtime + мгновенная проверка ивентов.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !state.authed) return;
+    reviveRealtimeChannels();
+    startNotifTracker();
+    checkEventNotifications();
+  });
+
   /* ============================================================
    * 9. Вкладка «Инфо»
    * ============================================================ */
@@ -3390,26 +3477,33 @@
       .catch((err) => console.warn('[sw]', err));
   }
 
-  /* ---------- Системное уведомление ---------- */
-  async function notifySystem(title, body, opts = {}) {
-    if (!notifCanSend()) return false;
+  /* ---------- Системное уведомление (единая точка отправки) ---------- */
+  async function sendSystemNotification(title, body, tag, tab) {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
     const options = {
-      body,
-      icon: 'icon.svg',
-      badge: 'icon.svg',
-      tag: opts.tag || '',
-      renotify: !!opts.tag,
-      data: { tab: opts.tab === 'home' ? 'home' : 'chat' },
+      body: String(body || ''),
+      icon: './icon.svg',
+      badge: './icon.svg',
+      tag: tag || '',
+      renotify: !!tag,
+      data: { tab: tab === 'home' ? 'home' : 'chat' },
     };
-    try {
-      const reg = swReg || (navigator.serviceWorker ? await navigator.serviceWorker.getRegistration('./') : null);
-      if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, options);
-        return true;
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise((resolve) => setTimeout(() => resolve(swReg), 2500)),
+        ]);
+        const target = reg || swReg;
+        if (target && typeof target.showNotification === 'function') {
+          await target.showNotification(title, options);
+          return true;
+        }
+      } catch (e) {
+        console.warn('[notify] sw', e);
       }
-    } catch (e) {
-      console.warn('[notify] sw', e);
     }
+    // Резерв: без SW (старый браузер / http) — обычное уведомление со страницы.
     try {
       const n = new Notification(title, options);
       n.onclick = () => {
@@ -3456,18 +3550,21 @@
   function checkEventNotifications() {
     if (!state.authed || !notifCanSend() || !notifEventsEnabled()) return;
     const ev = nextEvent();
-    if (!ev) return;
-    const diff = (ev.ts - Date.now()) / 60000;
+    if (!ev || !ev.starts_at) return;
+    // Сравниваем абсолютные метки времени в миллисекундах — без сдвигов часовых поясов.
+    const startMs = Date.parse(ev.starts_at);
+    if (!Number.isFinite(startMs)) return;
+    const diffMin = (startMs - Date.now()) / 60000;
     const id = eventNotifKey(ev);
     const title = String(ev.title || 'Ивент');
 
-    if (diff >= 14 && diff <= 15 && !notifFired(`${id}_15m`)) {
+    if (diffMin <= 15 && diffMin > 13.5 && !notifFired(`${id}_15m`)) {
       notifMarkFired(`${id}_15m`);
-      notifySystem('⚔️ Скоро начало', `${title} через 15 минут!`, { tag: `${id}_15m`, tab: 'home' });
+      sendSystemNotification('⚔️ Скоро начало', `${title} через 15 минут!`, `${id}_15m`, 'home');
     }
-    if (diff >= 0 && diff <= 1 && !notifFired(`${id}_start`)) {
+    if (diffMin <= 0.5 && diffMin >= -1.5 && !notifFired(`${id}_start`)) {
       notifMarkFired(`${id}_start`);
-      notifySystem('🔥 Ивент начался', `${title}!`, { tag: `${id}_start`, tab: 'home' });
+      sendSystemNotification('🔥 Ивент начался', `${title}!`, `${id}_start`, 'home');
     }
   }
 
@@ -3493,16 +3590,20 @@
 
   function notifyChatMessage(m) {
     if (!m || !state.authed || !notifCanSend()) return;
-    if (document.hidden !== true) return;
     const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
     if (mine) return;
+    // Пуш нужен, только если игрок реально не смотрит этот чат прямо сейчас.
+    const away = document.hidden === true || !document.hasFocus() || state.tab !== 'chat';
+    if (!away) return;
     const mode = notifChatMode();
     if (mode === 'off') return;
     if (mode === 'mentions' && !isImportantMention(m.text)) return;
-    notifySystem(String(m.nick || 'Гость'), chatNotifBody(m), {
-      tag: `msg-${m.id || Date.now()}`,
-      tab: 'chat',
-    });
+    sendSystemNotification(
+      String(m.nick || 'Гость'),
+      chatNotifBody(m),
+      `msg-${m.id || Date.now()}`,
+      'chat'
+    );
   }
 
   /* ---------- Установка приложения ---------- */
@@ -3733,10 +3834,12 @@
       toast('Сначала включите уведомления', 'error', 3000);
       return;
     }
-    const ok = await notifySystem('Valhalla', 'Проверка уведомлений: всё работает!', {
-      tag: 'valhalla-test',
-      tab: 'chat',
-    });
+    const ok = await sendSystemNotification(
+      'Valhalla',
+      'Проверка уведомлений: всё работает!',
+      'valhalla-test',
+      'chat'
+    );
     toast(ok ? 'Тестовое уведомление отправлено' : 'Браузер не показал уведомление', ok ? 'success' : 'error', 3400);
   }
 
@@ -3977,7 +4080,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.3.1');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.3.2');
     });
 
     bindGlobal();
