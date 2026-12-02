@@ -3925,6 +3925,57 @@
     }
   }
 
+  // Переподключение push: заново просим разрешение, при необходимости
+  // подписываем устройство обратно и обновляем тег ника.
+  async function reconnectPush() {
+    const os = oneSignal();
+    if (!os) {
+      toast('OneSignal ещё не готов — попробуйте через пару секунд', 'error', 3600);
+      return;
+    }
+    if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+      toast(
+        'Уведомления заблокированы в браузере: разрешите их для этого сайта (замок в адресной строке), затем нажмите ещё раз',
+        'error',
+        7000
+      );
+      return;
+    }
+    toast('Переподключаем уведомления…', 'info', 2600);
+
+    let granted = false;
+    try {
+      granted = await os.Notifications.requestPermission();
+    } catch (e) {
+      console.warn('[push] reconnect permission', e);
+    }
+    if (!granted) {
+      toast('Браузер не выдал разрешение на уведомления', 'error', 4600);
+      refreshNotificationsSection();
+      return;
+    }
+
+    // OneSignal мог отписать устройство — подписываем обратно.
+    try {
+      const sub = os.User && os.User.PushSubscription;
+      if (sub && sub.optedIn === false && typeof sub.optIn === 'function') await sub.optIn();
+    } catch (e) {
+      console.warn('[push] reconnect optIn', e);
+    }
+
+    await syncPushNick();
+    if (localStorage.getItem(NOTIF_EVENTS_KEY) === null) notifSet(NOTIF_EVENTS_KEY, '1');
+    refreshNotificationsSection();
+    checkEventNotifications();
+
+    // Даём SDK применить состояние и показываем результат.
+    setTimeout(() => {
+      refreshNotificationsSection();
+      if (pushOptedIn()) toast('Уведомления переподключены', 'success', 4200);
+      else toast('Разрешение выдано, но подписка не активна: в OneSignal должен быть выключен Token Identity Verification', 'error', 7000);
+    }, 1800);
+  }
+
   /* ---------- Блок «Уведомления» в окне профиля ---------- */
   function notificationsSectionHtml() {
     const st = notifStatusLabel();
@@ -3980,7 +4031,10 @@
           <p class="mt-1 text-[10px] leading-snug text-slate-500">
             Серверные push приходят даже при закрытом приложении: устройство привязано к вашему нику.
           </p>
-          <button class="btn-ghost" type="button" data-push-test>Тест пуша</button>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button class="btn-ghost" type="button" data-push-reconnect>Переподключить уведомления</button>
+            <button class="btn-ghost" type="button" data-push-test>Тест пуша</button>
+          </div>
         </div>
       </section>`;
   }
@@ -4011,6 +4065,10 @@
       }
       if (e.target.closest('[data-notif-test]')) {
         testNotification();
+        return;
+      }
+      if (e.target.closest('[data-push-reconnect]')) {
+        reconnectPush();
         return;
       }
       if (e.target.closest('[data-push-test]')) {
@@ -4327,7 +4385,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.2');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.3');
     });
 
     bindGlobal();
