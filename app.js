@@ -4158,6 +4158,112 @@
   });
 
   /* ============================================================
+   * 14b. Проверка новой версии портала
+   * ============================================================ */
+  const UPDATE_CHECK_MS = 120000;
+  let updateTimer = null;
+  let updateBusy = false;
+
+  function currentAppVersion() {
+    return String((window.CONFIG && window.CONFIG.APP_VERSION) || '').trim();
+  }
+
+  // Показываем полноэкранный блокирующий экран с новой и текущей версиями.
+  function showUpdateScreen(serverVersion) {
+    const screen = $('#update-screen');
+    if (!screen) return;
+    const newEl = $('#update-new');
+    const curEl = $('#update-cur');
+    if (newEl) newEl.textContent = 'v' + serverVersion;
+    if (curEl) curEl.textContent = 'v' + (currentAppVersion() || '?');
+    if (!screen.hidden) return;
+    screen.hidden = false;
+    document.body.classList.add('update-locked');
+    icons();
+  }
+
+  // Читаем config.js мимо кэша: service worker и HTTP-кэш здесь не помощники.
+  async function checkForAppUpdate() {
+    if (updateBusy) return;
+    const cur = currentAppVersion();
+    if (!cur) return;
+    try {
+      const res = await fetch('./config.js?nocache=' + Date.now(), { cache: 'no-store' });
+      if (!res || !res.ok) return;
+      const text = await res.text();
+      const match = text.match(/APP_VERSION\s*:\s*['"]([^'"]+)['"]/);
+      const server = match ? String(match[1]).trim() : '';
+      if (!server || server === cur) return;
+      showUpdateScreen(server);
+    } catch (e) {
+      /* офлайн или сеть недоступна — тихо пропускаем */
+    }
+  }
+
+  // Кнопка «Обновить сейчас»: чистим кэши, обновляем SW (кроме push-воркера),
+  // запоминаем версию и жёстко перезагружаемся без старого кэша.
+  async function applyAppUpdate() {
+    if (updateBusy) return;
+    updateBusy = true;
+    const btn = $('#update-btn');
+    const newEl = $('#update-new');
+    const serverVersion = String(newEl ? newEl.textContent : '')
+      .replace(/^v/i, '')
+      .trim();
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Обновление...';
+    }
+
+    if ('caches' in window) {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      } catch (e) {
+        console.warn('[update] caches', e);
+      }
+    }
+
+    if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(
+          regs.map((reg) => {
+            const worker = reg.active || reg.waiting || reg.installing;
+            const url = (worker && worker.scriptURL) || '';
+            // Push-воркер OneSignal не трогаем: иначе слетит подписка на пуши.
+            if (url.indexOf('OneSignalSDKWorker') !== -1) return null;
+            return reg.update().catch(() => {});
+          })
+        );
+      } catch (e) {
+        console.warn('[update] service worker', e);
+      }
+    }
+
+    try {
+      if (serverVersion) localStorage.setItem('app_version', serverVersion);
+    } catch (e) {
+      /* приватный режим — не критично */
+    }
+
+    const target = location.pathname + '?v=' + encodeURIComponent(serverVersion || Date.now()) + location.hash;
+    window.location.replace(target);
+  }
+
+  function startUpdateWatch() {
+    const btn = $('#update-btn');
+    if (btn) btn.addEventListener('click', applyAppUpdate);
+    setTimeout(checkForAppUpdate, 1500);
+    if (updateTimer) clearInterval(updateTimer);
+    updateTimer = setInterval(checkForAppUpdate, UPDATE_CHECK_MS);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkForAppUpdate();
+    });
+    window.addEventListener('focus', checkForAppUpdate);
+  }
+
+  /* ============================================================
    * 15. Старт
    * ============================================================ */
   async function startPortal() {
@@ -4385,7 +4491,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.3');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.4');
     });
 
     bindGlobal();
@@ -4394,6 +4500,7 @@
     window.addEventListener('orientationchange', syncHeaderHeight);
     window.addEventListener('load', syncHeaderHeight);
     trackScroll();
+    startUpdateWatch();
     icons();
     registerServiceWorker();
 

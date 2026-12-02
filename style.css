@@ -1713,3 +1713,109 @@ body.is-chat .app-version-fixed {
     text-align: left;
   }
 }
+
+/* ================= Экран принудительного обновления ================= */
+body.update-locked {
+  overflow: hidden;
+}
+
+.update-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+  background: rgba(9, 13, 22, 0.96);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  overscroll-behavior: contain;
+  touch-action: none;
+}
+
+.update-screen[hidden] {
+  display: none !important;
+}
+
+.update-card {
+  width: 100%;
+  max-width: 360px;
+  padding: 26px 20px 20px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 22px;
+  background: linear-gradient(165deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.99));
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.9);
+  text-align: center;
+  animation: update-pop 0.26s ease-out;
+}
+
+@keyframes update-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.update-icon {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  margin: 0 auto;
+  border-radius: 999px;
+  color: #fff;
+  background: linear-gradient(140deg, #6366f1, #8b5cf6);
+  box-shadow: 0 0 34px -8px rgba(99, 102, 241, 0.85);
+}
+
+.update-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.update-title {
+  margin-top: 16px;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #fff;
+}
+
+.update-sub {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #94a3b8;
+}
+
+.update-sub b {
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.update-btn {
+  width: 100%;
+  margin-top: 18px;
+  padding: 13px 16px;
+  border: 0;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #fff;
+  background: linear-gradient(140deg, #6366f1, #8b5cf6);
+  box-shadow: 0 14px 30px -12px rgba(99, 102, 241, 0.9);
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.update-btn:active {
+  transform: scale(0.98);
+}
+
+.update-btn[disabled] {
+  opacity: 0.6;
+}
