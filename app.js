@@ -2008,7 +2008,6 @@
         if (state.messages.length > 200) state.messages.shift();
         if (state.tab === 'chat') appendMessage(m);
         else refreshUnread();
-        notifyChatMessage(m);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'punishments' }, async () => {
         await reload('punishments');
@@ -2078,7 +2077,6 @@
     resuming = true;
     try {
       reviveRealtimeChannels();
-      startNotifTracker();
       await Promise.all([
         sb
           .from('messages')
@@ -2099,7 +2097,6 @@
     } finally {
       resuming = false;
     }
-    checkEventNotifications();
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -3438,10 +3435,6 @@
   /* ============================================================
    * 14b. PWA: установка, Service Worker, уведомления
    * ============================================================ */
-  const NOTIF_EVENTS_KEY = 'nl_notif_events';
-  const NOTIF_CHAT_KEY = 'nl_notif_chat';
-  const NOTIF_FIRED_KEY = 'nl_notified';
-
   let swReg = null;
   let swBound = false;
 
@@ -3451,41 +3444,10 @@
     return notifSupported() ? Notification.permission : 'unsupported';
   }
 
-  function notifEventsEnabled() {
-    try {
-      return localStorage.getItem(NOTIF_EVENTS_KEY) !== '0';
-    } catch (e) {
-      return true;
-    }
-  }
 
-  function notifChatMode() {
-    try {
-      const v = localStorage.getItem(NOTIF_CHAT_KEY);
-      return v === 'all' || v === 'off' ? v : 'mentions';
-    } catch (e) {
-      return 'mentions';
-    }
-  }
 
-  function notifSet(key, value) {
-    try {
-      localStorage.setItem(key, String(value));
-    } catch (e) {
-      /* приватный режим */
-    }
-  }
 
-  function notifCanSend() {
-    return notifPermission() === 'granted';
-  }
 
-  function notifStatusLabel() {
-    const p = notifPermission();
-    if (p === 'granted') return { text: 'Включены', cls: 'badge-live' };
-    if (p === 'denied') return { text: 'Заблокированы в браузере', cls: 'badge-danger' };
-    return { text: 'Не настроены', cls: 'role-member' };
-  }
 
   /* ---------- Service Worker ---------- */
   function handleSwMessage(event) {
@@ -3515,138 +3477,6 @@
         swReg = reg;
       })
       .catch((err) => console.warn('[sw]', err));
-  }
-
-  /* ---------- Системное уведомление (единая точка отправки) ---------- */
-  async function sendSystemNotification(title, body, tag, tab) {
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
-    const options = {
-      body: String(body || ''),
-      icon: './icon.svg',
-      badge: './icon.svg',
-      tag: tag || '',
-      renotify: !!tag,
-      data: { tab: tab === 'home' ? 'home' : 'chat' },
-    };
-    if ('serviceWorker' in navigator) {
-      try {
-        const reg = await Promise.race([
-          navigator.serviceWorker.ready,
-          new Promise((resolve) => setTimeout(() => resolve(swReg), 2500)),
-        ]);
-        const target = reg || swReg;
-        if (target && typeof target.showNotification === 'function') {
-          await target.showNotification(title, options);
-          return true;
-        }
-      } catch (e) {
-        console.warn('[notify] sw', e);
-      }
-    }
-    // Резерв: без SW (старый браузер / http) — обычное уведомление со страницы.
-    try {
-      const n = new Notification(title, options);
-      n.onclick = () => {
-        try {
-          window.focus();
-        } catch (err) {
-          /* ignore */
-        }
-        if (state.authed) switchTab(options.data.tab);
-        n.close();
-      };
-      return true;
-    } catch (e) {
-      console.warn('[notify]', e);
-      return false;
-    }
-  }
-
-  /* ---------- Отметки о сработавших напоминаниях ---------- */
-  function notifFiredList() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(NOTIF_FIRED_KEY) || '[]');
-      return Array.isArray(raw) ? raw : [];
-    } catch (e) {
-      return [];
-    }
-  }
-
-  function notifFired(key) {
-    return notifFiredList().includes(key);
-  }
-
-  function notifMarkFired(key) {
-    const list = notifFiredList();
-    if (!list.includes(key)) list.push(key);
-    notifSet(NOTIF_FIRED_KEY, JSON.stringify(list.slice(-100)));
-  }
-
-  function eventNotifKey(ev) {
-    return String(ev.id || `${ev.title || 'event'}|${ev.starts_at || ''}`);
-  }
-
-  /* ---------- Трекер ближайшего ивента (раз в 20 секунд) ---------- */
-  function checkEventNotifications() {
-    if (!state.authed || !notifCanSend() || !notifEventsEnabled()) return;
-    const ev = nextEvent();
-    if (!ev || !ev.starts_at) return;
-    // Сравниваем абсолютные метки времени в миллисекундах — без сдвигов часовых поясов.
-    const startMs = Date.parse(ev.starts_at);
-    if (!Number.isFinite(startMs)) return;
-    const diffMin = (startMs - Date.now()) / 60000;
-    const id = eventNotifKey(ev);
-    const title = String(ev.title || 'Ивент');
-
-    if (diffMin <= 15 && diffMin > 13.5 && !notifFired(`${id}_15m`)) {
-      notifMarkFired(`${id}_15m`);
-      sendSystemNotification('⚔️ Скоро начало', `${title} через 15 минут!`, `${id}_15m`, 'home');
-    }
-    if (diffMin <= 0.5 && diffMin >= -1.5 && !notifFired(`${id}_start`)) {
-      notifMarkFired(`${id}_start`);
-      sendSystemNotification('🔥 Ивент начался', `${title}!`, `${id}_start`, 'home');
-    }
-  }
-
-  function startNotifTracker() {
-    stopNotifTracker();
-    state.notifTimer = setInterval(checkEventNotifications, 20000);
-  }
-
-  function stopNotifTracker() {
-    if (state.notifTimer) {
-      clearInterval(state.notifTimer);
-      state.notifTimer = null;
-    }
-  }
-
-  /* ---------- Уведомления из чата ---------- */
-  function chatNotifBody(m) {
-    if (m.text) return String(m.text).slice(0, 140);
-    if (m.media_type === 'audio') return 'Голосовое сообщение';
-    if (m.media_type === 'image' || m.media_url) return 'Фотография';
-    return 'Новое сообщение';
-  }
-
-  function notifyChatMessage(m) {
-    if (!m || !state.authed || !notifCanSend()) return;
-    const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
-    if (mine) return;
-    // У устройства есть серверная подписка OneSignal — то же сообщение придёт пушем.
-    // Локальное уведомление в этом случае было бы вторым, поэтому молчим.
-    if (pushOptedIn()) return;
-    // Пуш нужен, только если игрок реально не смотрит этот чат прямо сейчас.
-    const away = document.hidden === true || !document.hasFocus() || state.tab !== 'chat';
-    if (!away) return;
-    const mode = notifChatMode();
-    if (mode === 'off') return;
-    if (mode === 'mentions' && !isImportantMention(m.text)) return;
-    sendSystemNotification(
-      String(m.nick || 'Гость'),
-      chatNotifBody(m),
-      `msg-${m.id || Date.now()}`,
-      'chat'
-    );
   }
 
   /* ---------- Установка приложения ---------- */
@@ -3991,9 +3821,7 @@
     }
 
     await syncPushNick();
-    if (localStorage.getItem(NOTIF_EVENTS_KEY) === null) notifSet(NOTIF_EVENTS_KEY, '1');
     refreshNotificationsSection();
-    checkEventNotifications();
 
     // Даём SDK применить состояние и показываем результат.
     setTimeout(() => {
@@ -4003,97 +3831,9 @@
     }, 1800);
   }
 
-  /* ---------- Блок «Уведомления» в окне профиля ---------- */
-  function notificationsSectionHtml() {
-    const st = notifStatusLabel();
-    const perm = notifPermission();
-    const events = notifEventsEnabled();
-    const mode = notifChatMode();
-    const pushSt = pushStatusLabel();
-    const hint =
-      perm === 'denied'
-        ? 'Уведомления заблокированы в настройках браузера — разрешите их вручную для этого сайта.'
-        : perm === 'granted'
-          ? 'Браузер разрешил системные уведомления для этого портала.'
-          : 'Без разрешения браузера системные уведомления не показываются.';
-    return `
-      <section id="notif-section" class="mt-4 rounded-xl border border-white/10 bg-white/5 p-3">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <i data-lucide="bell" class="h-4 w-4 text-indigo-300"></i>
-            <p class="text-[12px] font-semibold text-slate-100">Уведомления</p>
-          </div>
-          <span class="badge ${st.cls}">${esc(st.text)}</span>
-        </div>
-
-        <button class="btn-primary" type="button" data-notif-enable ${
-          perm === 'granted' || perm === 'unsupported' ? 'hidden' : ''
-        }>Включить уведомления</button>
-        <p class="mt-1 text-[10px] leading-snug text-slate-500">${esc(hint)}</p>
-
-        <label class="notif-row">
-          <span>
-            <span class="block text-[12px] font-semibold text-slate-200">Напоминать об ивентах</span>
-            <span class="mt-0.5 block text-[10px] text-slate-500">За 15 минут и в момент старта</span>
-          </span>
-          <input type="checkbox" id="notif-events" class="notif-check" ${events ? 'checked' : ''} />
-        </label>
-
-        <label class="fld mt-3">
-          <span>Уведомления из чата</span>
-          <select id="notif-chat" class="inp">
-            <option value="all" ${mode === 'all' ? 'selected' : ''}>Все сообщения</option>
-            <option value="mentions" ${mode === 'mentions' ? 'selected' : ''}>Только @упоминания меня и моей роли</option>
-            <option value="off" ${mode === 'off' ? 'selected' : ''}>Выключены</option>
-          </select>
-        </label>
-
-        <button class="btn-ghost" type="button" data-notif-test>Тест уведомления</button>
-
-        <div class="mt-3 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[11px] font-semibold text-slate-200">Фоновые push (OneSignal)</span>
-            <span class="badge ${pushSt.cls}">${esc(pushSt.text)}</span>
-          </div>
-          <p class="mt-1 text-[10px] leading-snug text-slate-500">
-            Серверные push приходят даже при закрытом приложении: устройство привязано к вашему нику.
-          </p>
-          <div class="mt-2 flex flex-wrap gap-2">
-            <button class="btn-ghost" type="button" data-push-reconnect>Переподключить уведомления</button>
-            <button class="btn-ghost" type="button" data-push-test>Тест пуша</button>
-          </div>
-        </div>
-      </section>`;
-  }
-
-  function bindNotifFields(sheet) {
-    const box = $('#notif-events', sheet);
-    if (box) {
-      box.addEventListener('change', () => {
-        notifSet(NOTIF_EVENTS_KEY, box.checked ? '1' : '0');
-        toast(box.checked ? 'Напоминания об ивентах включены' : 'Напоминания об ивентах выключены', 'info', 2200);
-      });
-    }
-    const sel = $('#notif-chat', sheet);
-    if (sel) {
-      sel.addEventListener('change', () => {
-        notifSet(NOTIF_CHAT_KEY, sel.value);
-        toast('Настройки уведомлений чата сохранены', 'success', 2200);
-      });
-    }
-  }
-
   function bindProfileExtras(sheet) {
     if (!sheet) return;
     sheet.addEventListener('click', (e) => {
-      if (e.target.closest('[data-notif-enable]')) {
-        enableNotifications();
-        return;
-      }
-      if (e.target.closest('[data-notif-test]')) {
-        testNotification();
-        return;
-      }
       if (e.target.closest('[data-push-reconnect]')) {
         reconnectPush();
         return;
@@ -4104,7 +3844,33 @@
       }
       if (e.target.closest('[data-install-app]')) promptInstall();
     });
-    bindNotifFields(sheet);
+  }
+
+  /* ---------- Блок «Уведомления» в окне профиля ---------- */
+  // Локальных уведомлений из страницы больше нет: всё, что показывает телефон,
+  // приходит серверным пушем OneSignal, поэтому в настройках только push.
+  function notificationsSectionHtml() {
+    const perm = notifPermission();
+    const pushSt = pushStatusLabel();
+    const hint =
+      perm === 'denied'
+        ? 'Уведомления заблокированы в настройках браузера — разрешите их вручную для этого сайта.'
+        : 'Push приходят даже при закрытом приложении: устройство привязано к вашему нику.';
+    return `
+      <section id="notif-section" class="mt-4 rounded-xl border border-white/10 bg-white/5 p-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <i data-lucide="bell" class="h-4 w-4 text-indigo-300"></i>
+            <p class="text-[12px] font-semibold text-slate-100">Уведомления</p>
+          </div>
+          <span class="badge ${pushSt.cls}">${esc(pushSt.text)}</span>
+        </div>
+        <p class="mt-1 text-[10px] leading-snug text-slate-500">${esc(hint)}</p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button class="btn-ghost" type="button" data-push-reconnect>Переподключить уведомления</button>
+          <button class="btn-ghost" type="button" data-push-test>Тест пуша</button>
+        </div>
+      </section>`;
   }
 
   function refreshNotificationsSection() {
@@ -4112,64 +3878,6 @@
     if (!el) return;
     el.outerHTML = notificationsSectionHtml();
     icons();
-    bindNotifFields($('#modal-root'));
-  }
-
-  async function enableNotifications() {
-    const os = oneSignal();
-    if (os) {
-      let granted = false;
-      try {
-        granted = await os.Notifications.requestPermission();
-      } catch (e) {
-        console.warn('[push] permission', e);
-      }
-      if (granted) {
-        await syncPushNick();
-        if (localStorage.getItem(NOTIF_EVENTS_KEY) === null) notifSet(NOTIF_EVENTS_KEY, '1');
-        toast('Push-уведомления включены', 'success', 3400);
-        checkEventNotifications();
-        refreshNotificationsSection();
-        return;
-      }
-    }
-    if (!notifSupported()) {
-      toast('Браузер не поддерживает системные уведомления', 'error', 3600);
-      return;
-    }
-    let permission = Notification.permission;
-    if (permission !== 'granted' && permission !== 'denied') {
-      try {
-        permission = await Notification.requestPermission();
-      } catch (e) {
-        permission = Notification.permission;
-      }
-    }
-    if (permission === 'granted') {
-      if (localStorage.getItem(NOTIF_EVENTS_KEY) === null) notifSet(NOTIF_EVENTS_KEY, '1');
-      toast('Уведомления включены', 'success', 3200);
-      syncPushNick();
-      checkEventNotifications();
-    } else if (permission === 'denied') {
-      toast('Уведомления заблокированы в настройках браузера', 'error', 4800);
-    } else {
-      toast('Разрешение на уведомления не выдано', 'info', 3600);
-    }
-    refreshNotificationsSection();
-  }
-
-  async function testNotification() {
-    if (!notifCanSend()) {
-      toast('Сначала включите уведомления', 'error', 3000);
-      return;
-    }
-    const ok = await sendSystemNotification(
-      'Valhalla',
-      'Проверка уведомлений: всё работает!',
-      'valhalla-test',
-      'chat'
-    );
-    toast(ok ? 'Тестовое уведомление отправлено' : 'Браузер не показал уведомление', ok ? 'success' : 'error', 3400);
   }
 
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -4305,8 +4013,6 @@
     subscribeAuthEpoch();
     registerServiceWorker();
     initOneSignal();
-    startNotifTracker();
-    checkEventNotifications();
     resumeAt = Date.now();
     purgeOldMedia().catch((err) => console.warn('[chat media purge]', err));
     refreshUnread();
@@ -4469,7 +4175,6 @@
       clearInterval(state.ticker);
       state.ticker = null;
     }
-    stopNotifTracker();
     state.authed = false;
     state.role = '';
     state.nick = '';
@@ -4518,7 +4223,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.5');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.6');
     });
 
     bindGlobal();
