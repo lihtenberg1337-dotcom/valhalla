@@ -1919,3 +1919,307 @@ body.update-locked {
 .update-btn[disabled] {
   opacity: 0.6;
 }
+
+/* ================= Профили, теги, стикеры и Dev-лог ================= */
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  display: block;
+}
+.avatar-sm {
+  width: 22px;
+  height: 22px;
+  border-radius: 0.5rem;
+  font-size: 10px;
+}
+.avatar-lg {
+  width: 60px;
+  height: 60px;
+  border-radius: 1rem;
+  font-size: 20px;
+}
+.msg-avatar {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.msg-nick-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.msg-nick-btn:hover {
+  color: #c7d2fe;
+}
+.member-open,
+.member-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.member-name:hover span {
+  color: #c7d2fe;
+}
+
+/* Кастомный тег перед ником */
+.tag-pill {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tag-color, #6366f1) 55%, transparent);
+  background: color-mix(in srgb, var(--tag-color, #6366f1) 22%, transparent);
+  color: var(--tag-color, #a5b4fc);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* Карточка профиля */
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: rgba(30, 41, 59, 0.35);
+}
+.profile-nick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+.profile-role {
+  margin-top: 4px;
+}
+.profile-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+}
+.profile-facts dt {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #64748b;
+}
+.profile-facts dd {
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+.profile-bio {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: rgba(15, 23, 42, 0.6);
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+}
+.profile-upload {
+  cursor: pointer;
+}
+.profile-bio-input {
+  resize: none;
+  min-height: 58px;
+}
+.member-tag-row {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.tag-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.tag-color {
+  max-width: 8rem;
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+/* Стикер в сообщении */
+.msg-sticker {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.msg-sticker .msg-head {
+  opacity: 0.75;
+}
+.sticker-card {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 148px;
+  padding: 14px 18px 12px;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: 1.2rem;
+  background: radial-gradient(120% 120% at 30% 0%, rgba(99, 102, 241, 0.35), rgba(15, 23, 42, 0.85));
+  box-shadow: 0 16px 36px -22px rgba(0, 0, 0, 0.9);
+}
+.sticker-glyph {
+  font-size: 40px;
+  line-height: 1.1;
+}
+.sticker-label {
+  font-size: 14px;
+  font-weight: 800;
+  color: #eef2ff;
+}
+.sticker-caption {
+  font-size: 10px;
+  color: #a5b4fc;
+}
+
+/* Панель эмодзи и стикеров */
+.emoji-pop {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  max-height: 262px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 0.9rem;
+  background: rgba(15, 23, 42, 0.98);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.8);
+}
+.emoji-pop[hidden] {
+  display: none;
+}
+.emoji-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.emoji-tab {
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 0.6rem;
+  background: rgba(148, 163, 184, 0.08);
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.emoji-tab.active {
+  border-color: rgba(99, 102, 241, 0.45);
+  background: rgba(99, 102, 241, 0.2);
+  color: #e0e7ff;
+}
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 2px;
+}
+.emoji-cell {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  font-size: 19px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.emoji-cell:hover {
+  background: rgba(99, 102, 241, 0.18);
+}
+.sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.sticker-grid[hidden] {
+  display: none;
+}
+.sticker-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: rgba(30, 41, 59, 0.5);
+  color: #e2e8f0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.sticker-cell:hover {
+  border-color: rgba(99, 102, 241, 0.5);
+  background: rgba(99, 102, 241, 0.16);
+}
+.sticker-cell-glyph {
+  font-size: 22px;
+  line-height: 1.1;
+}
+.sticker-cell-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-align: center;
+  color: #cbd5e1;
+}
+
+/* Dev-лог */
+.devlog-card {
+  padding: 10px 12px;
+}
+.devlog-version {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+.devlog-list {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #94a3b8;
+}

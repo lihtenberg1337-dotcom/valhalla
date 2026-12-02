@@ -410,3 +410,29 @@ end $$;
 
 -- Готово. Таблицы созданы, RLS включён, Realtime для messages активен.
 -- Чат намеренно остаётся пустым: сообщения появляются только от игроков.
+
+-- ---------------------------------------------------------------------
+-- Миграция 1.7.0: профили игроков, кастомные теги и Dev-лог
+-- ---------------------------------------------------------------------
+
+alter table public.members add column if not exists bio        text;
+alter table public.members add column if not exists avatar_url  text;
+alter table public.members add column if not exists main_class  text;
+alter table public.members add column if not exists custom_tag  text;
+alter table public.members add column if not exists tag_color   text default '#6366f1';
+
+-- История обновлений портала: заполняется из админки → «Тех.»
+create table if not exists public.devlog (
+  id         uuid primary key default gen_random_uuid(),
+  version    text        not null,
+  title      text        not null default '',
+  changes    text        not null default '',
+  created_at timestamptz not null default now()
+);
+
+alter table public.devlog enable row level security;
+
+drop policy if exists "public read devlog"  on public.devlog;
+drop policy if exists "public write devlog" on public.devlog;
+create policy "public read devlog"  on public.devlog for select using (true);
+create policy "public write devlog" on public.devlog for all using (true) with check (true);

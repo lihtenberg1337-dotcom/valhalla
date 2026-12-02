@@ -26,7 +26,7 @@
     ? null
     : window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
 
-  const TABLES = ['messages', 'members', 'cw_roster', 'promocodes', 'events', 'guides', 'rules', 'punishments'];
+  const TABLES = ['messages', 'members', 'cw_roster', 'promocodes', 'events', 'guides', 'rules', 'punishments', 'devlog'];
 
   const state = {
     tab: 'home',
@@ -46,6 +46,7 @@
     events: [],
     guides: [],
     rules: [],
+    devlog: [],
     nextEventTs: 0,
     ticker: null,
     channel: null,
@@ -395,7 +396,7 @@
 
     // 1. Критичные данные стартового экрана — их ждём, чтобы быстро открыть портал.
     const critical = {
-      members: sb.from('members').select('id, nick, role, created_at').order('nick', { ascending: true }),
+      members: sb.from('members').select('id, nick, role, created_at, bio, avatar_url, main_class, custom_tag, tag_color').order('nick', { ascending: true }),
       promocodes: sb.from('promocodes').select('*').order('created_at', { ascending: false }),
       events: sb.from('events').select('*').order('starts_at', { ascending: true }),
     };
@@ -410,6 +411,7 @@
     const background = {
       guides: sb.from('guides').select('*').order('created_at', { ascending: true }),
       rules: sb.from('rules').select('*').order('order_index', { ascending: true }),
+      devlog: sb.from('devlog').select('*').order('created_at', { ascending: false }).limit(10),
       cw_roster: sb.from('cw_roster').select('*').order('group_type').order('position'),
       // Только последние 50 сообщений: не выкачиваем всю историю чата при входе.
       messages: sb.from('messages').select('*').order('created_at', { ascending: false }).limit(50),
@@ -435,6 +437,7 @@
       events: 'events',
       guides: 'guides',
       rules: 'rules',
+      devlog: 'devlog',
       punishments: 'punishments',
     };
     const { data, error } = await sb.from(table).select('*');
@@ -862,15 +865,99 @@
   }
 
   /* ============================================================
+   * 6b. Смайлы, стикеры, теги и профили
+   * ============================================================ */
+  const CHAT_EMOJIS = ['⚔️', '🔥', '😂', '💀', '❤️', '👍', '👎', '🎉', '🛡️', '👑', '🏹', '🧙‍♂️', '💎', '🏆', '😭', '🤔', '👀', '⚡', '🍺', '🤝'];
+
+  const CHAT_STICKERS = [
+    { id: 'attack', glyph: '⚔️', label: 'В атаку!', caption: 'Вперёд, за клан' },
+    { id: 'gg', glyph: '🎮', label: 'GG', caption: 'Хорошая игра' },
+    { id: 'heal', glyph: '💚', label: 'Нужен хил', caption: 'Лечите меня' },
+    { id: 'valhalla', glyph: '🏰', label: 'За Вальхаллу!', caption: 'Слава клану' },
+    { id: 'f', glyph: '🕯️', label: 'F', caption: 'Почтить память' },
+    { id: 'krasava', glyph: '👏', label: 'Красава', caption: 'Уважение' },
+    { id: 'sleep', glyph: '😴', label: 'Сплю', caption: 'Ушёл в оффлайн' },
+    { id: 'kv', glyph: '🏹', label: 'На КВ!', caption: 'Все на клановые войны' },
+    { id: 'boss', glyph: '🐉', label: 'Босс', caption: 'Идём на босса' },
+    { id: 'win', glyph: '🏆', label: 'GG WP', caption: 'Победа наша' },
+    { id: 'loot', glyph: '💎', label: 'Лут!', caption: 'Дроп пошёл' },
+    { id: 'noob', glyph: '🤡', label: 'Нуб', caption: 'Дружеский подкол' },
+  ];
+
+  const CLASS_OPTIONS = ['Воин', 'Танк', 'Стрелок', 'Маг', 'Хиллер', 'Убийца', 'Бард', 'Страж'];
+
+  const TAG_COLORS = [
+    ['#6366f1', 'Индиго'],
+    ['#10b981', 'Изумрудный'],
+    ['#f59e0b', 'Янтарный'],
+    ['#ec4899', 'Малиновый'],
+    ['#38bdf8', 'Голубой'],
+  ];
+
+  function stickerById(id) {
+    return CHAT_STICKERS.find((s) => s.id === String(id || '')) || null;
+  }
+
+  function parseSticker(text) {
+    const match = String(text || '').trim().match(/^\[sticker:([a-z0-9_-]{1,32})\]$/i);
+    return match ? stickerById(match[1]) : null;
+  }
+
+  function stickerHtml(st) {
+    return `
+      <div class="sticker-card" title="${esc(st.caption)}">
+        <span class="sticker-glyph">${st.glyph}</span>
+        <span class="sticker-label">${esc(st.label)}</span>
+        <span class="sticker-caption">${esc(st.caption)}</span>
+      </div>`;
+  }
+
+  function memberByNick(nick) {
+    const key = String(nick || '').trim().toLowerCase();
+    if (!key) return null;
+    return (state.members || []).find((m) => String(m.nick || '').trim().toLowerCase() === key) || null;
+  }
+
+  function tagPill(member) {
+    if (!member) return '';
+    const tag = String(member.custom_tag || '').trim().slice(0, 16);
+    if (!tag) return '';
+    const raw = String(member.tag_color || '').trim();
+    const color = /^#[0-9a-f]{3,8}$/i.test(raw) ? raw : '#6366f1';
+    return `<span class="tag-pill" style="--tag-color:${esc(color)}">${esc(tag)}</span>`;
+  }
+
+  function avatarOf(member, size) {
+    const cls = size === 'sm' ? 'avatar avatar-sm' : size === 'lg' ? 'avatar avatar-lg' : 'avatar';
+    const url = member && member.avatar_url ? String(member.avatar_url) : '';
+    if (url) {
+      return `<span class="${cls}"><img src="${esc(url)}" alt="${esc((member && member.nick) || '')}" loading="lazy" /></span>`;
+    }
+    const initial = String((member && member.nick) || '?').trim().charAt(0).toUpperCase() || '?';
+    return `<span class="${cls}">${esc(initial)}</span>`;
+  }
+
+  function joinedDate(value) {
+    if (!value) return '—';
+    const d = new Date(value);
+    if (!Number.isFinite(d.getTime())) return '—';
+    return d.toLocaleDateString('ru-RU', { day: '2-digit', month: 'long', year: 'numeric' });
+  }
+
+  /* ============================================================
    * 7. Вкладка «Клан»
    * ============================================================ */
   function memberRow(m) {
-    const initial = String(m.nick || '?').trim().charAt(0).toUpperCase() || '?';
+    const nick = String(m.nick || '');
     return `
       <li class="member-row">
-        <span class="avatar">${esc(initial)}</span>
+        <button class="member-open" type="button" data-profile="${esc(nick)}" aria-label="Профиль ${esc(nick)}">
+          ${avatarOf(m)}
+        </button>
         <div class="flex min-w-0 flex-1 items-center gap-1.5">
-          <p class="truncate text-[13px] font-semibold text-slate-100">${esc(m.nick)}</p>
+          <button class="member-name" type="button" data-profile="${esc(nick)}">
+            ${tagPill(m)}<span class="truncate text-[13px] font-semibold text-slate-100">${esc(nick)}</span>
+          </button>
           ${roleBadge(m.role)}
         </div>
       </li>`;
@@ -1032,16 +1119,24 @@
            <span class="msg-quote-text">${esc(m.reply_to_text || 'Сообщение')}</span>
          </button>`
       : '';
+    const author = memberByNick(m.nick);
+    const sticker = parseSticker(m.text);
+    const bodyHtml = sticker
+      ? stickerHtml(sticker)
+      : m.text
+        ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${highlightMentions(m.text)}</p>`
+        : '';
     return `
-      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''}" data-id="${esc(m.id ?? '')}">
+      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''} ${sticker ? 'msg-sticker' : ''}" data-id="${esc(m.id ?? '')}">
         <div class="msg-head flex items-center gap-1.5 ${grouped ? 'is-grouped' : ''}">
-          <span class="msg-nick truncate text-[10.5px] font-semibold ${mine ? 'text-indigo-200' : 'text-slate-300'}">${esc(m.nick || 'Гость')}</span>
+          ${grouped ? '' : `<button class="msg-avatar" type="button" data-profile="${esc(m.nick || '')}" aria-label="Профиль ${esc(m.nick || 'Гость')}">${avatarOf(author, 'sm')}</button>`}
+          <span class="msg-nick truncate text-[10.5px] font-semibold ${mine ? 'text-indigo-200' : 'text-slate-300'}">${tagPill(author)}<button class="msg-nick-btn" type="button" data-profile="${esc(m.nick || '')}">${esc(m.nick || 'Гость')}</button></span>
           <span class="msg-time ml-auto shrink-0 font-mono text-[9px] text-slate-500">${esc(timeHM(m.created_at || Date.now()))}</span>
           <button class="msg-reply" type="button" data-msg-reply="${esc(String(m.id ?? ''))}" aria-label="Ответить" title="Ответить"><i data-lucide="reply"></i></button>
           ${canDel ? `<button class="msg-del" type="button" data-msg-del="${esc(String(m.id ?? ''))}" aria-label="Удалить сообщение" title="Удалить"><i data-lucide="trash-2"></i></button>` : ''}
         </div>
         ${quote}
-        ${m.text ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${highlightMentions(m.text)}</p>` : ''}
+        ${bodyHtml}
         ${mediaHtml(m)}
       </div>`;
   }
@@ -1118,8 +1213,28 @@
               <i data-lucide="x"></i>
             </button>
           </div>
+          <div id="chat-emoji" class="emoji-pop" hidden>
+            <div class="emoji-tabs">
+              <button class="emoji-tab active" type="button" data-emoji-tab="emoji">Эмодзи</button>
+              <button class="emoji-tab" type="button" data-emoji-tab="sticker">Стикеры</button>
+            </div>
+            <div id="emoji-pane" class="emoji-grid">
+              ${CHAT_EMOJIS.map((e) => `<button class="emoji-cell" type="button" data-emoji="${esc(e)}">${e}</button>`).join('')}
+            </div>
+            <div id="sticker-pane" class="sticker-grid" hidden>
+              ${CHAT_STICKERS.map(
+                (s) => `<button class="sticker-cell" type="button" data-sticker="${esc(s.id)}">
+                  <span class="sticker-cell-glyph">${s.glyph}</span>
+                  <span class="sticker-cell-label">${esc(s.label)}</span>
+                </button>`
+              ).join('')}
+            </div>
+          </div>
           <div class="composer-main">
             <input id="chat-file" type="file" accept="image/*" hidden />
+            <button class="composer-icon" type="button" data-chat-emoji aria-label="Смайлики и стикеры" title="Смайлики" ${muted ? 'disabled' : ''}>
+              <i data-lucide="smile"></i>
+            </button>
             <button class="composer-icon" type="button" data-chat-attach aria-label="Прикрепить картинку" title="Картинка" ${muted ? 'disabled' : ''}>
               <i data-lucide="paperclip"></i>
             </button>
@@ -2294,6 +2409,40 @@
       </div>`;
   }
 
+  function devlogView() {
+    const list = (state.devlog || []).slice(0, 5);
+    if (!list.length) return emptyState('Записей пока нет', 'scroll-text');
+    return `<div class="space-y-2">${list
+      .map((row) => {
+        const changes = String(row.changes || '')
+          .split(/\r?\n|;\s*/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return `<article class="card devlog-card">
+          <div class="flex items-center gap-2">
+            <span class="devlog-version">v${esc(row.version || '—')}</span>
+            <p class="text-[12px] font-semibold text-slate-100">${esc(row.title || 'Обновление')}</p>
+            <span class="ml-auto shrink-0 text-[10px] text-slate-500">${esc(dateShort(row.created_at))}</span>
+          </div>
+          ${
+            changes.length
+              ? `<ul class="devlog-list">${changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`
+              : ''
+          }
+        </article>`;
+      })
+      .join('')}</div>`;
+  }
+
+  function openDevlogSheet() {
+    openSheet({
+      title: 'Что нового',
+      subtitle: 'Последние обновления портала',
+      iconName: 'scroll-text',
+      body: devlogView(),
+    });
+  }
+
   function renderInfo() {
     return `
       <div class="page-in space-y-5 px-4 pt-4">
@@ -2305,6 +2454,10 @@
         <section id="guides">
           ${sectionHead('Гайды', `${(state.guides || []).length} ${plural((state.guides || []).length, 'материал', 'материала', 'материалов')}`)}
           ${guidesView()}
+        </section>
+        <section id="devlog">
+          ${sectionHead('Что нового', 'Dev-лог')}
+          ${devlogView()}
         </section>
       </div>`;
   }
@@ -2412,6 +2565,225 @@
     el.textContent = `${n} ${plural(n, 'онлайн', 'онлайн', 'онлайн')}`;
   }
 
+  /* ---------- Панель смайликов и стикеров ---------- */
+  function toggleEmojiPanel(force) {
+    const pop = $('#chat-emoji');
+    if (!pop) return;
+    const open = force === undefined ? pop.hidden : !!force;
+    pop.hidden = !open;
+  }
+
+  function switchEmojiTab(tab) {
+    const emoji = tab !== 'sticker';
+    $$('[data-emoji-tab]').forEach((b) =>
+      b.classList.toggle('active', (b.dataset.emojiTab === 'sticker') === !emoji)
+    );
+    const emojiPane = $('#emoji-pane');
+    const stickerPane = $('#sticker-pane');
+    if (emojiPane) emojiPane.hidden = !emoji;
+    if (stickerPane) stickerPane.hidden = emoji;
+  }
+
+  function insertEmoji(emoji) {
+    const input = $('#chat-input');
+    if (!input || !emoji) return;
+    const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const end = input.selectionEnd == null ? start : input.selectionEnd;
+    input.value = input.value.slice(0, start) + emoji + input.value.slice(end);
+    const pos = start + String(emoji).length;
+    input.setSelectionRange(pos, pos);
+    autoGrowComposer();
+    input.focus();
+  }
+
+  function sendSticker(id) {
+    const st = stickerById(id);
+    if (!st) return;
+    toggleEmojiPanel(false);
+    sendMessage(`[sticker:${st.id}]`);
+  }
+
+  /* ---------- Профили игроков ---------- */
+  function profileCardHtml(nick) {
+    const m = memberByNick(nick) || { nick };
+    const mine = String(nick).toLowerCase() === String(state.nick || '').toLowerCase();
+    return `
+      <div class="profile-card">
+        ${avatarOf(m, 'lg')}
+        <div class="min-w-0">
+          <p class="profile-nick">${tagPill(m)}<span>${esc(m.nick || nick)}</span></p>
+          <p class="profile-role">${roleBadge(m.role)}</p>
+        </div>
+      </div>
+      <dl class="profile-facts">
+        <div><dt>Класс</dt><dd>${esc(m.main_class || 'не указан')}</dd></div>
+        <div><dt>В клане с</dt><dd>${esc(joinedDate(m.created_at))}</dd></div>
+      </dl>
+      <p class="profile-bio">${esc(m.bio || (mine ? 'Расскажите о себе в своём профиле.' : 'Игрок пока не заполнил описание.'))}</p>`;
+  }
+
+  function openProfile(nick) {
+    const name = String(nick || '').trim();
+    if (!name) return;
+    const mine = String(name).toLowerCase() === String(state.nick || '').toLowerCase();
+    openSheet({
+      title: mine ? 'Мой профиль' : 'Профиль игрока',
+      subtitle: mine ? 'Аватар, класс и описание видны всему клану' : 'Карточка участника клана',
+      iconName: 'user-round',
+      body: `<div id="profile-card">${profileCardHtml(name)}</div>${mine ? profileEditSectionHtml() : ''}`,
+      onMount(sheet) {
+        if (!mine) return;
+        const avatarInput = $('#profile-avatar', sheet);
+        if (avatarInput) {
+          avatarInput.addEventListener('change', () => {
+            const file = avatarInput.files && avatarInput.files[0];
+            avatarInput.value = '';
+            if (file) uploadAvatar(file);
+          });
+        }
+        $('#profile-save', sheet)?.addEventListener('click', saveProfile);
+      },
+    });
+  }
+
+  function profileEditSectionHtml() {
+    const me = memberByNick(state.nick);
+    return `
+      <div class="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <p class="text-[12px] font-semibold text-slate-100">Мой профиль</p>
+        <div class="mt-2 flex items-center gap-2">
+          ${avatarOf(me)}
+          <label class="btn-ghost profile-upload" for="profile-avatar">Сменить аватар</label>
+          <input id="profile-avatar" type="file" accept="image/*" hidden />
+        </div>
+        <label class="fld mt-2">
+          <span>Игровой класс</span>
+          <select id="profile-class" class="inp">
+            <option value="">не указан</option>
+            ${CLASS_OPTIONS.map(
+              (c) => `<option ${me && me.main_class === c ? 'selected' : ''}>${esc(c)}</option>`
+            ).join('')}
+          </select>
+        </label>
+        <label class="fld mt-2">
+          <span>О себе (до 140 символов)</span>
+          <textarea id="profile-bio" class="inp profile-bio-input" rows="2" maxlength="140"
+                    placeholder="Пара слов о себе">${esc((me && me.bio) || '')}</textarea>
+        </label>
+        <button class="btn-primary mt-2" type="button" id="profile-save">Сохранить профиль</button>
+      </div>`;
+  }
+
+  async function cropAvatar(file) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const src = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = img.width || 1;
+          const h = img.height || 1;
+          const side = Math.min(w, h);
+          const canvas = document.createElement('canvas');
+          canvas.width = 256;
+          canvas.height = 256;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 256, 256);
+          URL.revokeObjectURL(src);
+          resolve(canvas.toDataURL('image/jpeg', 0.86));
+        } catch (e) {
+          URL.revokeObjectURL(src);
+          reject(e);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(src);
+        reject(new Error('не удалось прочитать изображение'));
+      };
+      img.src = src;
+    });
+    const bin = atob(String(dataUrl).split(',')[1] || '');
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/jpeg' });
+  }
+
+  async function uploadAvatar(file) {
+    if (!file || !/^image\//.test(file.type || '')) {
+      toast('Выберите изображение', 'error');
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      toast('Файл больше 12 МБ', 'error');
+      return;
+    }
+    if (DEMO) {
+      toast('Аватар недоступен в демо-режиме', 'error');
+      return;
+    }
+    const me = memberByNick(state.nick);
+    if (!me || !me.id) {
+      toast('Сначала войдите в аккаунт', 'error');
+      return;
+    }
+    toast('Загружаем аватар…', 'info', 2200);
+    try {
+      const blob = await cropAvatar(file);
+      const path = `avatars/${me.id}-${Date.now()}.jpg`;
+      const { error } = await sb.storage.from(CHAT_BUCKET).upload(path, blob, {
+        cacheControl: '31536000',
+        contentType: 'image/jpeg',
+        upsert: true,
+      });
+      if (error) throw new Error(error.message || 'ошибка Storage');
+      const { data } = sb.storage.from(CHAT_BUCKET).getPublicUrl(path);
+      const url = data && data.publicUrl;
+      if (!url) throw new Error('не удалось получить ссылку');
+      const { error: updError } = await sb.from('members').update({ avatar_url: url }).eq('id', me.id);
+      if (updError) throw new Error(updError.message);
+      await reload('members');
+      toast('Аватар обновлён', 'success');
+      closeModal();
+      openProfile(state.nick);
+      if (state.tab === 'chat' || state.tab === 'clan') render();
+    } catch (e) {
+      console.error('[avatar]', e);
+      toast(`Не удалось загрузить аватар: ${e.message || e}`, 'error', 6200);
+    }
+  }
+
+  async function saveProfile() {
+    const me = memberByNick(state.nick);
+    const clsEl = $('#profile-class');
+    const bioEl = $('#profile-bio');
+    const cls = String((clsEl && clsEl.value) || '').trim();
+    const bio = String((bioEl && bioEl.value) || '').trim().slice(0, 140);
+    if (DEMO) {
+      toast('Профиль недоступен в демо-режиме', 'error');
+      return;
+    }
+    if (!me || !me.id) {
+      toast('Сначала войдите в аккаунт', 'error');
+      return;
+    }
+    const { data, error } = await sb
+      .from('members')
+      .update({ main_class: cls || null, bio: bio || null })
+      .eq('id', me.id)
+      .select('id');
+    if (error) {
+      toast(`Не удалось сохранить профиль: ${error.message}`, 'error', 6200);
+      return;
+    }
+    if (!data || !data.length) {
+      toast('Supabase не обновил профиль: RLS блокирует UPDATE в members.', 'error', 6200);
+      return;
+    }
+    await reload('members');
+    toast('Профиль сохранён', 'success');
+    closeModal();
+    openProfile(state.nick);
+  }
+
   /* ============================================================
    * 11. Ник игрока
    * ============================================================ */
@@ -2432,11 +2804,21 @@
           <button class="btn-ghost" type="button" data-logout>Выйти из аккаунта</button>
         </form>
         ${installCardHtml()}
-        ${notificationsSectionHtml()}`,
+        ${notificationsSectionHtml()}
+        ${profileEditSectionHtml()}`,
       onMount(sheet) {
         const input = $('#nick-input', sheet);
         input?.focus();
         bindProfileExtras(sheet);
+        const avatarInput = $('#profile-avatar', sheet);
+        if (avatarInput) {
+          avatarInput.addEventListener('change', () => {
+            const file = avatarInput.files && avatarInput.files[0];
+            avatarInput.value = '';
+            if (file) uploadAvatar(file);
+          });
+        }
+        $('#profile-save', sheet)?.addEventListener('click', saveProfile);
         $('[data-logout]', sheet)?.addEventListener('click', logout);
         $('#nick-form', sheet).addEventListener('submit', (e) => {
           e.preventDefault();
@@ -2658,6 +3040,7 @@
 
   function membersAdminBody() {
     const rows = (state.members || []).slice().sort((a, b) => String(a.nick || '').localeCompare(String(b.nick || ''), 'ru'));
+    const canTag = state.role === 'leader' || state.role === 'dev';
     return `
       <p class="mt-3 text-[11px] leading-relaxed text-slate-500">
         Состав пополняется автоматически: игрок входит по нику и появляется в списке.
@@ -2673,7 +3056,7 @@
                   (m) => `
           <div class="admin-row">
             <div class="min-w-0 flex-1">
-              <p class="truncate text-[12px] font-semibold text-slate-100">${esc(m.nick)}</p>
+              <p class="truncate text-[12px] font-semibold text-slate-100">${tagPill(m)}${esc(m.nick)}</p>
             </div>
             <select class="inp" style="max-width:7.5rem;padding:6px 8px;font-size:12px"
                     data-member-role="${esc(String(m.id ?? ''))}" aria-label="Звание ${esc(m.nick)}">
@@ -2687,6 +3070,25 @@
                     data-del-table="members" data-del-id="${esc(String(m.id ?? ''))}" data-del-label="${esc(m.nick)}">
               <i data-lucide="trash-2"></i>
             </button>
+            ${
+              canTag
+                ? `<div class="member-tag-row">
+                     <input class="inp tag-input" maxlength="16" placeholder="тег"
+                            data-tag-input="${esc(String(m.id ?? ''))}" value="${esc(m.custom_tag || '')}"
+                            aria-label="Тег ${esc(m.nick)}" />
+                     <select class="inp tag-color" data-tag-color="${esc(String(m.id ?? ''))}" aria-label="Цвет тега ${esc(m.nick)}">
+                       ${TAG_COLORS.map(
+                         ([hex, name]) =>
+                           `<option value="${hex}" ${hex === (m.tag_color || '#6366f1') ? 'selected' : ''}>${name}</option>`
+                       ).join('')}
+                     </select>
+                     <button class="icon-btn" type="button" title="Сохранить тег"
+                             data-tag-save="${esc(String(m.id ?? ''))}">
+                       <i data-lucide="tag"></i>
+                     </button>
+                   </div>`
+                : ''
+            }
           </div>`
                 )
                 .join('')
@@ -2730,6 +3132,36 @@
     }
     await reload('members');
     toast('Роль обновлена', 'success');
+    onDataChanged();
+    renderAdminBody($('#admin-body'));
+  }
+
+  async function saveMemberTag(id) {
+    if (!id) return;
+    const tagEl = $(`[data-tag-input="${id}"]`);
+    const colorEl = $(`[data-tag-color="${id}"]`);
+    const tag = String((tagEl && tagEl.value) || '').trim().slice(0, 16);
+    const color = String((colorEl && colorEl.value) || '').trim();
+    if (!TAG_COLORS.some(([hex]) => hex === color)) return;
+    if (DEMO) {
+      toast(tag ? 'Тег сохранён' : 'Тег убран', 'success');
+      return;
+    }
+    const { data, error } = await sb
+      .from('members')
+      .update({ custom_tag: tag || null, tag_color: color })
+      .eq('id', id)
+      .select('id');
+    if (error) {
+      toast(`Не удалось сохранить тег: ${error.message}`, 'error', 6200);
+      return;
+    }
+    if (!data || !data.length) {
+      toast('Supabase не обновил тег: RLS блокирует UPDATE в members.', 'error', 6200);
+      return;
+    }
+    await reload('members');
+    toast(tag ? 'Тег сохранён' : 'Тег убран', 'success');
     onDataChanged();
     renderAdminBody($('#admin-body'));
   }
@@ -2800,6 +3232,15 @@
         <label class="fld col-span-2"><span>Название портала</span><input name="clan_name" class="inp" maxlength="24" value="${esc(portalName)}" /></label>
         <label class="fld col-span-2"><span>Статус в шапке</span><input name="status" class="inp" maxlength="40" placeholder="набор открыт" value="${esc(status)}" /></label>
         <button class="btn-primary col-span-2" type="submit">Сохранить</button>
+      </form>
+      <form id="devlog-form" class="mt-3 grid gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <p class="text-[12px] font-semibold text-slate-100">Новая запись Dev-лога</p>
+        <label class="fld"><span>Версия</span><input name="version" class="inp" maxlength="12" placeholder="1.7.0" /></label>
+        <label class="fld"><span>Заголовок</span><input name="title" class="inp" maxlength="80" placeholder="Что нового" /></label>
+        <label class="fld"><span>Изменения (по одному в строке)</span>
+          <textarea name="changes" class="inp" rows="4" placeholder="Эмодзи и стикеры в чате&#10;Профили игроков"></textarea>
+        </label>
+        <button class="btn-primary" type="submit">Опубликовать</button>
       </form>
       <div class="mt-3 flex flex-wrap gap-2">
         <button class="admin-chip" type="button" data-chat-clear>Очистить чат</button>
@@ -3011,6 +3452,35 @@
     $('[data-auth-reset]', body)?.addEventListener('click', bumpAuthEpoch);
     $('[data-role-exit]', body)?.addEventListener('click', exitRole);
 
+    $$('[data-tag-save]', body).forEach((b) =>
+      b.addEventListener('click', () => saveMemberTag(b.dataset.tagSave))
+    );
+
+    const devlogForm = $('#devlog-form', body);
+    if (devlogForm) {
+      devlogForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const data = readForm(devlogForm);
+        if (!data.version || !data.title) {
+          toast('Укажите версию и заголовок', 'error');
+          return;
+        }
+        const { error } = await sb.from('devlog').insert({
+          version: String(data.version).slice(0, 12),
+          title: String(data.title).slice(0, 80),
+          changes: data.changes || '',
+        });
+        if (error) {
+          toast(`Не удалось опубликовать: ${error.message}`, 'error', 6200);
+          return;
+        }
+        await reload('devlog');
+        devlogForm.reset();
+        toast('Запись опубликована', 'success');
+        renderAdminBody(body);
+      });
+    }
+
     const devForm = $('#dev-portal-form', body);
     if (devForm) {
       devForm.addEventListener('submit', (e) => {
@@ -3219,6 +3689,7 @@
   // Скрытый вход для Разраба: 5 быстрых кликов по индикатору версии.
   let versionTaps = 0;
   let versionTapTimer = null;
+  let versionShowTimer = null;
 
   function openDevCodeSheet() {
     openSheet({
@@ -3269,13 +3740,20 @@
       el.addEventListener('click', () => {
         versionTaps += 1;
         clearTimeout(versionTapTimer);
-        versionTapTimer = setTimeout(() => {
-          versionTaps = 0;
-        }, 1600);
+        clearTimeout(versionShowTimer);
         if (versionTaps >= 5) {
           versionTaps = 0;
           openDevCodeSheet();
+          return;
         }
+        // Одиночный тап — Dev-лог, серия из пяти — окно кода Разраба.
+        versionShowTimer = setTimeout(() => {
+          if (versionTaps === 1) openDevlogSheet();
+          versionTaps = 0;
+        }, 340);
+        versionTapTimer = setTimeout(() => {
+          versionTaps = 0;
+        }, 1600);
       });
     });
   }
@@ -3330,6 +3808,32 @@
 
     // Делегирование кликов внутри view
     $('#view')?.addEventListener('click', (e) => {
+      const profileEl = e.target.closest('[data-profile]');
+      if (profileEl) {
+        openProfile(profileEl.dataset.profile);
+        return;
+      }
+      if (e.target.closest('[data-chat-emoji]')) {
+        toggleEmojiPanel();
+        return;
+      }
+      const emojiTab = e.target.closest('[data-emoji-tab]');
+      if (emojiTab) {
+        switchEmojiTab(emojiTab.dataset.emojiTab);
+        return;
+      }
+      const emojiBtn = e.target.closest('[data-emoji]');
+      if (emojiBtn) {
+        insertEmoji(emojiBtn.dataset.emoji);
+        return;
+      }
+      const stickerBtn = e.target.closest('[data-sticker]');
+      if (stickerBtn) {
+        sendSticker(stickerBtn.dataset.sticker);
+        return;
+      }
+      const emojiPanel = e.target.closest('#chat-emoji');
+      if (!emojiPanel && e.target.closest('.chat-screen')) toggleEmojiPanel(false);
       const guideLinkEl = e.target.closest('.guide-body a');
       if (guideLinkEl) {
         // Ссылка открывается в новой вкладке, аккордеон гайда не сворачиваем.
@@ -4528,7 +5032,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.6.0');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.0');
     });
 
     bindGlobal();
