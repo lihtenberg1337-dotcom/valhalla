@@ -1551,6 +1551,16 @@ body.is-chat #view {
   }
 }
 
+/* Кнопки навигации с hidden должны исчезать, даже если у них display: flex */
+.side-btn[hidden],
+#admin-btn[hidden] {
+  display: none !important;
+}
+
+.guide-body a {
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Индикатор версии ---------- */
 .app-version {
   margin: 0;

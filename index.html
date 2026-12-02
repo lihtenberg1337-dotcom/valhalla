@@ -17,7 +17,7 @@
   <!-- Версия сборки. Держите в синхроне с APP_VERSION в config.js -->
   <script>
     (function () {
-      var VERSION = '1.5.0';
+      var VERSION = '1.6.0';
       var KEY = 'app_version';
       try {
         if (localStorage.getItem(KEY) === VERSION) return;
@@ -114,7 +114,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="style.css?v=1.5.0" />
+  <link rel="stylesheet" href="style.css?v=1.6.0" />
 </head>
 <body>
   <!-- ================= Вход по игровому нику ================= -->
@@ -126,7 +126,7 @@
         </div>
         <h1 id="gate-name" class="mt-4 text-[22px] font-extrabold leading-tight text-white">Valhalla</h1>
         <p class="mt-1 text-[11.5px] leading-snug text-slate-400">
-          Вход по игровому нику, без пароля.
+          Портал клана Valhalla · Вход и регистрация
         </p>
       </div>
 
@@ -153,7 +153,7 @@
           Уже заходили? Введите свой пароль.
         </p>
       </form>
-      <p class="app-version gate-version" data-app-version>v1.5.0</p>
+      <p class="app-version gate-version" data-app-version>v1.6.0</p>
     </div>
   </div>
 
@@ -195,6 +195,7 @@
           id="admin-btn"
           type="button"
           aria-label="Админ-панель"
+          hidden
           class="-mr-1 p-1 opacity-25 transition hover:opacity-80"
           title="Админ-панель"
         >
@@ -204,7 +205,7 @@
     </header>
 
     <!-- Индикатор версии сборки -->
-    <div class="app-version app-version-fixed" data-app-version>v1.5.0</div>
+    <div class="app-version app-version-fixed" data-app-version>v1.6.0</div>
 
     <!-- ================= View + десктопное меню ================= -->
     <div class="app-shell">
@@ -274,7 +275,7 @@
       <div class="update-icon"><i data-lucide="refresh-cw"></i></div>
       <h2 id="update-title" class="update-title">Вышла новая версия портала</h2>
       <p class="update-sub">
-        Доступна версия <b id="update-new">v1.5.0</b> (у вас <b id="update-cur">v1.5.0</b>).
+        Доступна версия <b id="update-new">v1.6.0</b> (у вас <b id="update-cur">v1.6.0</b>).
         Нажмите кнопку ниже, чтобы загрузить обновление
       </p>
       <button id="update-btn" class="update-btn" type="button">Обновить сейчас</button>
@@ -290,7 +291,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
-  <script src="config.js?v=1.5.0"></script>
-  <script src="app.js?v=1.5.0"></script>
+  <script src="config.js?v=1.6.0"></script>
+  <script src="app.js?v=1.6.0"></script>
 </body>
 </html>

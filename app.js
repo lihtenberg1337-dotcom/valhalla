@@ -616,8 +616,15 @@
     if (nickEl) nickEl.textContent = nick || 'Гость';
     const roleEl = $('#side-role');
     if (roleEl) roleEl.textContent = myRole() ? myRole().label : 'Участник';
+    // Кнопка админки только для ролей с правами: участник её не видит вообще.
+    const allow = adminEntryAllowed();
     const adminBtn = $('#admin-btn-desk');
-    if (adminBtn) adminBtn.hidden = !myRole();
+    if (adminBtn) adminBtn.hidden = !allow;
+    const adminBtnTop = $('#admin-btn');
+    if (adminBtnTop) {
+      adminBtnTop.hidden = !allow;
+      adminBtnTop.classList.toggle('hidden', !allow);
+    }
   }
 
   /* ---------- Высота шапки с учётом выреза (--hdr) ---------- */
@@ -2221,6 +2228,34 @@
       </ul>`;
   }
 
+  // Гиды уже экранированы (esc), поэтому здесь работаем по безопасной строке:
+  // сначала [текст](url), затем «голые» ссылки вне готовых <a>.
+  const GUIDE_LINK_CLS = 'text-indigo-400 underline hover:text-indigo-300';
+
+  function guideLink(url, label, extra) {
+    const safeUrl = String(url || '').replace(/"/g, '%22');
+    return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="${GUIDE_LINK_CLS}${extra || ''}">${label}</a>`;
+  }
+
+  function linkifyText(source) {
+    const withMarkdown = String(source || '').replace(
+      /\[([^\]\n]{1,160})\]\((https?:\/\/[^\s)]+)\)/g,
+      (all, label, url) => guideLink(url, label, '')
+    );
+    return withMarkdown
+      .split(/(<a\s[^>]*>[\s\S]*?<\/a>)/g)
+      .map((part) => {
+        if (/^<a\s/.test(part)) return part;
+        return part.replace(/(https?:\/\/[^\s<>"']+)/g, (url) => {
+          const tailMatch = url.match(/[.,;:!?)\]]+$/);
+          const tail = tailMatch ? tailMatch[0] : '';
+          const clean = tail ? url.slice(0, -tail.length) : url;
+          return guideLink(clean, clean, ' break-all') + tail;
+        });
+      })
+      .join('');
+  }
+
   function guidesView() {
     const cats = Array.from(new Set((state.guides || []).map((g) => g.category || 'Общее')));
     const list = (state.guides || []).filter(
@@ -2250,7 +2285,7 @@
               </span>
               <i data-lucide="chevron-down" class="chev h-4 w-4"></i>
             </summary>
-            <div class="guide-body">${esc(g.content || '')}</div>
+            <div class="guide-body">${linkifyText(esc(g.content || ''))}</div>
           </details>`
                 )
                 .join('')
@@ -2277,7 +2312,13 @@
   /* ============================================================
    * 10. Роутер и рендер
    * ============================================================ */
-  const VIEWS = { home: renderHome, clan: renderClan, chat: renderChat, info: renderInfo };
+  const VIEWS = { home: renderHome, clan: renderClan, chat: renderChat, info: renderInfo, admin: renderAdminTab };
+
+  // Админка доступна только ролям с реальными правами: офицер, старейшина,
+  // лидер, разраб. Участник не должен даже видеть вход в неё.
+  function adminEntryAllowed() {
+    return !!myRole() && allowedSections().length > 0;
+  }
 
   function banScreen(p) {
     return `
@@ -2297,6 +2338,7 @@
   function render() {
     const host = $('#view');
     if (!host) return;
+    if (state.tab === 'admin' && !adminEntryAllowed()) state.tab = 'home';
     const ban = myPenalty(['ban']);
     if (state.loading) {
       host.innerHTML = `<div class="flex flex-col items-center gap-3 px-4 py-16">
@@ -2310,6 +2352,7 @@
     }
 
     if (!ban && state.tab === 'chat') renderMessages();
+    if (!ban && !state.loading && state.tab === 'admin') renderAdminBody($('#admin-body'));
 
     // На вкладке «Чат» страница не скроллится: двигается только список сообщений.
     document.body.classList.toggle('is-chat', !ban && !state.loading && state.tab === 'chat');
@@ -2345,6 +2388,7 @@
 
   function switchTab(tab, sub) {
     if (!VIEWS[tab]) return;
+    if (tab === 'admin' && !adminEntryAllowed()) return;
     state.tab = tab;
     if (sub) state.clanTab = sub;
     persistUi();
@@ -2769,6 +2813,23 @@
       </div>`;
   }
 
+  // Админка рендерится в основную область экрана, как обычная вкладка.
+  function renderAdminTab() {
+    const role = myRole();
+    return `
+      <div class="page-in px-4 pt-4 pb-8">
+        ${statusBanner()}
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="section-title">Админ-панель</h2>
+            <p class="mt-0.5 text-[10.5px] text-slate-500">${role ? 'Роль: ' + esc(role.label) : 'Доступ не выдан'}</p>
+          </div>
+          <button class="btn-ghost" type="button" data-admin-back>← В главное меню</button>
+        </div>
+        <div id="admin-body"></div>
+      </div>`;
+  }
+
   function renderAdminBody(root) {
     if (!root) return;
     const allowed = allowedSections();
@@ -3098,8 +3159,8 @@
   }
 
   function openAdmin() {
-    if (state.role && myRole()) {
-      openAdminPanel();
+    if (adminEntryAllowed()) {
+      switchTab('admin');
       return;
     }
     openSheet({
@@ -3143,25 +3204,79 @@
   }
 
   function openAdminPanel() {
-    const role = myRole();
-    if (!role) {
+    if (!adminEntryAllowed()) {
       state.role = '';
       localStorage.removeItem('nl_role');
       updateRoleBadge();
       toast('Сначала введите код доступа', 'error');
       return;
     }
-    state.adminOpen = true;
     const first = allowedSections()[0];
     if (first && !eitherAllowed(state.adminSection)) state.adminSection = first[0];
+    switchTab('admin');
+  }
+
+  // Скрытый вход для Разраба: 5 быстрых кликов по индикатору версии.
+  let versionTaps = 0;
+  let versionTapTimer = null;
+
+  function openDevCodeSheet() {
     openSheet({
-      title: 'Управление кланом',
-      subtitle: `Роль: ${role.label} · доступны только ваши разделы.`,
-      iconName: 'settings-2',
-      body: `<div id="admin-body"></div>`,
+      title: 'Код Разраба',
+      subtitle: 'Технический доступ. Код спрашивайте у лидера клана.',
+      iconName: 'terminal',
+      body: `
+        <form id="dev-code">
+          <label class="fld">
+            <span>Код доступа</span>
+            <input id="dev-code-input" type="password" class="inp" required autocomplete="off" placeholder="••••••••" />
+          </label>
+          <button class="btn-primary" type="submit">Активировать</button>
+          <button class="btn-ghost" type="button" data-close>Отмена</button>
+        </form>`,
       onMount(sheet) {
-        renderAdminBody($('#admin-body', sheet));
+        const form = $('#dev-code', sheet);
+        const input = $('#dev-code-input', sheet);
+        if (!form || !input) return;
+        input.focus();
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const role = roleByCode(input.value);
+          if (!role) {
+            form.classList.add('shake');
+            input.value = '';
+            toast('Неверный код', 'error');
+            setTimeout(() => form.classList.remove('shake'), 450);
+            return;
+          }
+          state.role = role;
+          localStorage.setItem('nl_role', role);
+          updateRoleBadge();
+          closeModal();
+          toast(`Роль: ${roleDef(role).label}`, 'success');
+          if (role === 'dev') grantDevRoleInDb();
+          switchTab('admin');
+        });
       },
+    });
+  }
+
+  function bindVersionTaps() {
+    $$('[data-app-version]').forEach((el) => {
+      if (el.dataset.tapBound) return;
+      el.dataset.tapBound = '1';
+      el.title = 'Версия сборки';
+      el.addEventListener('click', () => {
+        versionTaps += 1;
+        clearTimeout(versionTapTimer);
+        versionTapTimer = setTimeout(() => {
+          versionTaps = 0;
+        }, 1600);
+        if (versionTaps >= 5) {
+          versionTaps = 0;
+          openDevCodeSheet();
+        }
+      });
     });
   }
 
@@ -3215,6 +3330,16 @@
 
     // Делегирование кликов внутри view
     $('#view')?.addEventListener('click', (e) => {
+      const guideLinkEl = e.target.closest('.guide-body a');
+      if (guideLinkEl) {
+        // Ссылка открывается в новой вкладке, аккордеон гайда не сворачиваем.
+        e.stopPropagation();
+        return;
+      }
+      if (e.target.closest('[data-admin-back]')) {
+        switchTab('home');
+        return;
+      }
       const delMsg = e.target.closest('[data-msg-del]');
       if (delMsg) {
         deleteMessage(delMsg.dataset.msgDel);
@@ -4403,10 +4528,11 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.5.0');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.6.0');
     });
 
     bindGlobal();
+    bindVersionTaps();
     syncHeaderHeight();
     window.addEventListener('resize', syncHeaderHeight);
     window.addEventListener('orientationchange', syncHeaderHeight);
