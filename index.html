@@ -17,7 +17,7 @@
   <!-- Версия сборки. Держите в синхроне с APP_VERSION в config.js -->
   <script>
     (function () {
-      var VERSION = '1.3.2';
+      var VERSION = '1.4.0';
       var KEY = 'app_version';
       try {
         if (localStorage.getItem(KEY) === VERSION) return;
@@ -31,7 +31,13 @@
         if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
           jobs.push(
             navigator.serviceWorker.getRegistrations().then(function (regs) {
-              return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              return Promise.all(regs.map(function (r) {
+                var sw = r.active || r.waiting || r.installing;
+                var url = (sw && sw.scriptURL) || '';
+                // Push-воркер OneSignal не трогаем: его подписка переживает обновление сборки.
+                if (url.indexOf('OneSignalSDKWorker') !== -1) return null;
+                return r.unregister();
+              }));
             }).catch(function () {})
           );
         }
@@ -49,6 +55,30 @@
         /* приватный режим / localStorage недоступен — грузимся как есть */
       }
     })();
+  </script>
+
+  <!-- OneSignal Web Push v16. Инициализация стартует после config.js (defer). -->
+  <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+  <script>
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    window.OneSignalDeferred.push(function (OneSignal) {
+      window.OneSignal = OneSignal;
+      var cfg = window.CONFIG || {};
+      if (!cfg.ONESIGNAL_APP_ID) return;
+      // Портал живёт в подпапке (/valhalla/), локально — в корне.
+      var base = location.pathname.replace(/[^/]*$/, '');
+      if (!base) base = '/';
+      // Свой sw.js остаётся хозяином base (офлайн + установка PWA), поэтому OneSignal
+      // регистрируется в отдельном вложенном scope — два воркера не конфликтуют,
+      // а на доставку push scope не влияет.
+      OneSignal.init({
+        appId: cfg.ONESIGNAL_APP_ID,
+        serviceWorkerParam: { scope: base + 'push/' },
+        serviceWorkerPath: base + 'OneSignalSDKWorker.js',
+        allowLocalhostAsSecureOrigin: true,
+      });
+      window.dispatchEvent(new Event('onesignal:ready'));
+    });
   </script>
 
   <link rel="manifest" href="manifest.webmanifest" />
@@ -84,7 +114,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="style.css?v=1.3.2" />
+  <link rel="stylesheet" href="style.css?v=1.4.0" />
 </head>
 <body>
   <!-- ================= Вход по игровому нику ================= -->
@@ -123,7 +153,7 @@
           Уже заходили? Введите свой пароль.
         </p>
       </form>
-      <p class="app-version gate-version" data-app-version>v1.3.2</p>
+      <p class="app-version gate-version" data-app-version>v1.4.0</p>
     </div>
   </div>
 
@@ -174,7 +204,7 @@
     </header>
 
     <!-- Индикатор версии сборки -->
-    <div class="app-version app-version-fixed" data-app-version>v1.3.2</div>
+    <div class="app-version app-version-fixed" data-app-version>v1.4.0</div>
 
     <!-- ================= View + десктопное меню ================= -->
     <div class="app-shell">
@@ -247,7 +277,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
-  <script src="config.js?v=1.3.2"></script>
-  <script src="app.js?v=1.3.2"></script>
+  <script src="config.js?v=1.4.0"></script>
+  <script src="app.js?v=1.4.0"></script>
 </body>
 </html>

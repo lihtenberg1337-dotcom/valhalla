@@ -1344,6 +1344,7 @@
       state.messages.push(data);
       appendMessage(data);
     }
+    sendChatPush(body);
   }
 
   /* ---------- Медиа в чате: картинки и голосовые ---------- */
@@ -1877,6 +1878,7 @@
       state.messages.push(data);
       appendMessage(data);
     }
+    sendChatPush(kind === 'audio' ? '🎤 Голосовое сообщение' : '📷 Фотография');
   }
 
   /* ---------- Запись голосового сообщения ---------- */
@@ -2063,13 +2065,48 @@
     }
   }
 
-  // Возврат в приложение: живой realtime + мгновенная проверка ивентов.
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || !state.authed) return;
-    reviveRealtimeChannels();
-    startNotifTracker();
+  // Возврат из фона: поднимаем realtime и принудительно докачиваем свежие данные.
+  const RESUME_THROTTLE = 2000;
+  let resumeAt = 0;
+  let resuming = false;
+
+  async function resumePortal(force) {
+    if (!state.authed || DEMO || resuming || state.loading) return;
+    const now = Date.now();
+    if (!force && now - resumeAt < RESUME_THROTTLE) return;
+    resumeAt = now;
+    resuming = true;
+    try {
+      reviveRealtimeChannels();
+      startNotifTracker();
+      await Promise.all([
+        sb
+          .from('messages')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(50)
+          .then(({ data, error }) => {
+            if (error) throw error;
+            mergeMessages((data || []).slice().reverse());
+          }),
+        reload('events'),
+        reload('promocodes'),
+        reload('punishments'),
+      ]);
+      renderAfterBackgroundLoad();
+    } catch (e) {
+      console.warn('[resume]', e);
+    } finally {
+      resuming = false;
+    }
     checkEventNotifications();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resumePortal(false);
   });
+  window.addEventListener('focus', () => resumePortal(false));
+  window.addEventListener('pageshow', (e) => resumePortal(!!(e && e.persisted)));
 
   /* ============================================================
    * 9. Вкладка «Инфо»
@@ -2282,6 +2319,7 @@
           }
           state.nick = v;
           localStorage.setItem('nl_nick', v);
+          syncPushNick();
           $('#nick-label').textContent = v;
           updateSideProfile();
           closeModal();
@@ -3468,6 +3506,8 @@
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
       swBound = true;
     }
+    // OneSignal регистрируется в отдельном scope (push/), поэтому наш sw.js
+    // остаётся хозяином корня: офлайн, установка PWA и клики по локальным уведомлениям.
     // Относительный путь: работает и на GitHub Pages в подпапке.
     navigator.serviceWorker
       .register('./sw.js')
@@ -3715,12 +3755,167 @@
     });
   }
 
+  /* ---------- Web Push через OneSignal v16 ---------- */
+  const PUSH_TAG_KEY = 'nl_push_nick';
+  let pushBound = false;
+
+  function oneSignal() {
+    const os = window.OneSignal;
+    return os && os.User ? os : null;
+  }
+
+  function whenOneSignal(cb) {
+    const os = oneSignal();
+    if (os) {
+      cb(os);
+      return;
+    }
+    window.addEventListener(
+      'onesignal:ready',
+      () => {
+        const ready = oneSignal();
+        if (ready) cb(ready);
+      },
+      { once: true }
+    );
+  }
+
+  function pushSupported() {
+    return !!(
+      window.CONFIG &&
+      window.CONFIG.ONESIGNAL_APP_ID &&
+      typeof Notification !== 'undefined' &&
+      'serviceWorker' in navigator
+    );
+  }
+
+  function pushOptedIn() {
+    const os = oneSignal();
+    try {
+      return !!(os && os.User && os.User.PushSubscription && os.User.PushSubscription.optedIn);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function pushStatusLabel() {
+    if (!pushSupported()) return { text: 'Недоступно', cls: 'role-member' };
+    if (!oneSignal()) return { text: 'Загрузка…', cls: 'role-member' };
+    if (pushOptedIn()) return { text: 'Подписка активна', cls: 'badge-live' };
+    return { text: 'Не подписан', cls: 'role-member' };
+  }
+
+  // Тег nick привязывает устройство к игроку: по нему воркер выбирает получателей.
+  async function syncPushNick() {
+    const os = oneSignal();
+    const nick = String(state.nick || '').trim();
+    if (!os || !nick) return false;
+    try {
+      await os.User.addTag('nick', nick);
+      try {
+        localStorage.setItem(PUSH_TAG_KEY, nick);
+      } catch (e) {
+        /* ignore */
+      }
+      return true;
+    } catch (e) {
+      console.warn('[push] tag', e);
+      return false;
+    }
+  }
+
+  async function clearPushNick() {
+    const os = oneSignal();
+    if (!os) return;
+    try {
+      if (typeof os.User.removeTag === 'function') await os.User.removeTag('nick');
+      else await os.User.addTag('nick', '');
+    } catch (e) {
+      console.warn('[push] remove tag', e);
+    }
+    try {
+      localStorage.removeItem(PUSH_TAG_KEY);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function bindPushEvents() {
+    const os = oneSignal();
+    if (!os || pushBound) return;
+    pushBound = true;
+    try {
+      os.User.PushSubscription.addEventListener('change', () => refreshNotificationsSection());
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function initOneSignal() {
+    if (!pushSupported()) return;
+    whenOneSignal(() => {
+      bindPushEvents();
+      syncPushNick();
+      refreshNotificationsSection();
+    });
+  }
+
+  function chatPushUrl() {
+    return location.origin + location.pathname + '#chat';
+  }
+
+  // Фоновый серверный пуш о новом сообщении: страница только просит воркер разослать его.
+  function sendChatPush(previewText) {
+    const cfg = window.CONFIG || {};
+    if (DEMO || !cfg.PUSH_WORKER_URL) return;
+    try {
+      fetch(cfg.PUSH_WORKER_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          senderNick: state.nick || 'Гость',
+          text: String(previewText || '').slice(0, 140),
+          url: chatPushUrl(),
+        }),
+      }).catch((e) => console.warn('[push] send', e));
+    } catch (e) {
+      console.warn('[push] send', e);
+    }
+  }
+
+  // Тестовый пуш уходит без фильтра по нику — получают все подписанные устройства.
+  async function pushTest() {
+    const cfg = window.CONFIG || {};
+    if (!cfg.PUSH_WORKER_URL) {
+      toast('Push-воркер не настроен', 'error', 3200);
+      return;
+    }
+    toast('Отправляем тестовый пуш…', 'info', 2200);
+    try {
+      const res = await fetch(cfg.PUSH_WORKER_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Valhalla',
+          text: 'Тестовый пуш: всё работает!',
+          url: chatPushUrl(),
+        }),
+      });
+      if (res.ok) toast('Тестовый пуш отправлен — проверьте уведомления на телефоне', 'success', 4200);
+      else toast(`Push-воркер ответил HTTP ${res.status}`, 'error', 4400);
+    } catch (e) {
+      console.warn('[push] test', e);
+      toast('Не удалось связаться с push-воркером', 'error', 4200);
+    }
+  }
+
   /* ---------- Блок «Уведомления» в окне профиля ---------- */
   function notificationsSectionHtml() {
     const st = notifStatusLabel();
     const perm = notifPermission();
     const events = notifEventsEnabled();
     const mode = notifChatMode();
+    const pushSt = pushStatusLabel();
     const hint =
       perm === 'denied'
         ? 'Уведомления заблокированы в настройках браузера — разрешите их вручную для этого сайта.'
@@ -3760,6 +3955,17 @@
         </label>
 
         <button class="btn-ghost" type="button" data-notif-test>Тест уведомления</button>
+
+        <div class="mt-3 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-semibold text-slate-200">Фоновые push (OneSignal)</span>
+            <span class="badge ${pushSt.cls}">${esc(pushSt.text)}</span>
+          </div>
+          <p class="mt-1 text-[10px] leading-snug text-slate-500">
+            Серверные push приходят даже при закрытом приложении: устройство привязано к вашему нику.
+          </p>
+          <button class="btn-ghost" type="button" data-push-test>Тест пуша</button>
+        </div>
       </section>`;
   }
 
@@ -3791,6 +3997,10 @@
         testNotification();
         return;
       }
+      if (e.target.closest('[data-push-test]')) {
+        pushTest();
+        return;
+      }
       if (e.target.closest('[data-install-app]')) promptInstall();
     });
     bindNotifFields(sheet);
@@ -3805,6 +4015,23 @@
   }
 
   async function enableNotifications() {
+    const os = oneSignal();
+    if (os) {
+      let granted = false;
+      try {
+        granted = await os.Notifications.requestPermission();
+      } catch (e) {
+        console.warn('[push] permission', e);
+      }
+      if (granted) {
+        await syncPushNick();
+        if (localStorage.getItem(NOTIF_EVENTS_KEY) === null) notifSet(NOTIF_EVENTS_KEY, '1');
+        toast('Push-уведомления включены', 'success', 3400);
+        checkEventNotifications();
+        refreshNotificationsSection();
+        return;
+      }
+    }
     if (!notifSupported()) {
       toast('Браузер не поддерживает системные уведомления', 'error', 3600);
       return;
@@ -3820,6 +4047,7 @@
     if (permission === 'granted') {
       if (localStorage.getItem(NOTIF_EVENTS_KEY) === null) notifSet(NOTIF_EVENTS_KEY, '1');
       toast('Уведомления включены', 'success', 3200);
+      syncPushNick();
       checkEventNotifications();
     } else if (permission === 'denied') {
       toast('Уведомления заблокированы в настройках браузера', 'error', 4800);
@@ -3869,8 +4097,10 @@
     subscribeChat();
     subscribeAuthEpoch();
     registerServiceWorker();
+    initOneSignal();
     startNotifTracker();
     checkEventNotifications();
+    resumeAt = Date.now();
     purgeOldMedia().catch((err) => console.warn('[chat media purge]', err));
     refreshUnread();
     persistUi();
@@ -4039,6 +4269,7 @@
     state.messages = [];
     state.unread = 0;
     ['nl_access', 'nl_nick', 'nl_role', 'nl_game_id'].forEach((k) => localStorage.removeItem(k));
+    clearPushNick();
     updateRoleBadge();
     updateUnreadBadge();
     const label = $('#nick-label');
@@ -4080,7 +4311,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.3.2');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.0');
     });
 
     bindGlobal();

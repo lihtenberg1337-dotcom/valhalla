@@ -12,7 +12,13 @@
 window.CONFIG = {
   // Версия сборки: при изменении обновите также VERSION в инлайн-скрипте index.html
   // и параметры ?v= у style.css / config.js / app.js.
-  APP_VERSION: '1.3.2',
+  APP_VERSION: '1.4.0',
+
+  // OneSignal (Web Push v16): REST App ID из OneSignal → Settings → Keys & IDs.
+  ONESIGNAL_APP_ID: '38acf9f5-316d-49a9-bf7f-e709d4b93a28',
+
+  // Cloudflare Worker, который рассылает фоновые пуши (POST { senderNick, text, url }).
+  PUSH_WORKER_URL: 'https://valhalla-push.lihtenberg1337.workers.dev/',
 
   // Project URL, например https://abcdefgh.supabase.co
   SUPABASE_URL: 'https://cbcjgakdxbrfskncjdpy.supabase.co',
