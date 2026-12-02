@@ -54,6 +54,7 @@
     replyTo: null,
     mentionStart: -1,
     mentionCaret: -1,
+    mentionActive: 0,
     adminOpen: false,
     adminSection: 'promocodes',
     loading: true,
@@ -996,10 +997,28 @@
   /* ============================================================
    * 8. Вкладка «Чат»
    * ============================================================ */
-  function messageEl(m) {
+  // Группировка как в ВК: подряд идущие сообщения одного автора (до 2 минут,
+  // без реплая) идут одной серией — без повторного ника и с отступом 3px.
+  function sameAuthor(a, b) {
+    if (!a || !b) return false;
+    return String(a.nick || '').trim().toLowerCase() === String(b.nick || '').trim().toLowerCase();
+  }
+
+  function isGroupedWith(prev, m) {
+    if (!prev || !m) return false;
+    if (m.reply_to_id || m.reply_to_nick) return false;
+    if (!sameAuthor(prev, m)) return false;
+    const t1 = Date.parse(prev.created_at || 0);
+    const t2 = Date.parse(m.created_at || 0);
+    if (!Number.isFinite(t1) || !Number.isFinite(t2)) return false;
+    return Math.abs(t2 - t1) < 2 * 60 * 1000;
+  }
+
+  function messageEl(m, prev) {
     const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
     const canDel = canCap('chatmod');
     const important = isImportantMention(m.text);
+    const grouped = isGroupedWith(prev, m);
     const quote = m.reply_to_nick
       ? `<button class="msg-quote" type="button" data-reply-jump="${esc(String(m.reply_to_id || ''))}" title="Перейти к сообщению">
            <span class="msg-quote-nick">${esc(m.reply_to_nick)}</span>
@@ -1007,10 +1026,10 @@
          </button>`
       : '';
     return `
-      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''}" data-id="${esc(m.id ?? '')}">
-        <div class="mb-1 flex items-center gap-1.5">
-          <span class="truncate text-[10.5px] font-semibold ${mine ? 'text-indigo-200' : 'text-slate-300'}">${esc(m.nick || 'Гость')}</span>
-          <span class="ml-auto shrink-0 font-mono text-[9px] text-slate-500">${esc(timeHM(m.created_at || Date.now()))}</span>
+      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''}" data-id="${esc(m.id ?? '')}">
+        <div class="msg-head flex items-center gap-1.5 ${grouped ? 'is-grouped' : ''}">
+          <span class="msg-nick truncate text-[10.5px] font-semibold ${mine ? 'text-indigo-200' : 'text-slate-300'}">${esc(m.nick || 'Гость')}</span>
+          <span class="msg-time ml-auto shrink-0 font-mono text-[9px] text-slate-500">${esc(timeHM(m.created_at || Date.now()))}</span>
           <button class="msg-reply" type="button" data-msg-reply="${esc(String(m.id ?? ''))}" aria-label="Ответить" title="Ответить"><i data-lucide="reply"></i></button>
           ${canDel ? `<button class="msg-del" type="button" data-msg-del="${esc(String(m.id ?? ''))}" aria-label="Удалить сообщение" title="Удалить"><i data-lucide="trash-2"></i></button>` : ''}
         </div>
@@ -1055,6 +1074,12 @@
     const muted = !!pen;
     return `
       <div class="chat-screen page-in">
+        <div id="chat-drop" class="chat-drop" hidden>
+          <div class="chat-drop-inner">
+            <i data-lucide="image-plus"></i>
+            <p>Перетащите изображение сюда, чтобы прикрепить</p>
+          </div>
+        </div>
         ${statusBanner()}
         <div class="mt-3 flex shrink-0 items-center justify-between">
           <div>
@@ -1091,9 +1116,9 @@
             <button class="composer-icon" type="button" data-chat-attach aria-label="Прикрепить картинку" title="Картинка" ${muted ? 'disabled' : ''}>
               <i data-lucide="paperclip"></i>
             </button>
-            <input id="chat-input" type="text"
-                   placeholder="${muted ? 'Отправка сообщений заблокирована' : state.nick ? 'Сообщение как ' + esc(state.nick) : 'Ваше сообщение…'}"
-                   maxlength="600" enterkeyhint="send" aria-label="Сообщение" ${muted ? 'disabled' : ''} />
+            <textarea id="chat-input" class="chat-input" rows="1"
+                      placeholder="${muted ? 'Отправка сообщений заблокирована' : state.nick ? 'Сообщение как ' + esc(state.nick) : 'Ваше сообщение…'}"
+                      maxlength="600" enterkeyhint="send" aria-label="Сообщение" ${muted ? 'disabled' : ''}></textarea>
             <button class="composer-icon" type="button" data-chat-mic aria-label="Голосовое сообщение" title="Голосовое" ${muted ? 'disabled' : ''}>
               <i data-lucide="mic"></i>
             </button>
@@ -1154,7 +1179,7 @@
     const box = $('#chat-scroll');
     if (!box) return;
     box.innerHTML = state.messages.length
-      ? state.messages.map(messageEl).join('')
+      ? state.messages.map((m, i, arr) => messageEl(m, i > 0 ? arr[i - 1] : null)).join('')
       : emptyState('Сообщений пока нет. Напишите первым!', 'messages-square');
     icons();
     bindChatImages();
@@ -1285,6 +1310,51 @@
       ),
     ].join('');
     pop.hidden = false;
+    setMentionActive(0);
+  }
+
+  function mentionButtons() {
+    const pop = $('#chat-mentions');
+    return pop && !pop.hidden ? Array.from(pop.querySelectorAll('.mention-item')) : [];
+  }
+
+  function setMentionActive(index) {
+    const items = mentionButtons();
+    if (!items.length) return;
+    const i = Math.max(0, Math.min(items.length - 1, index));
+    state.mentionActive = i;
+    items.forEach((el, n) => el.classList.toggle('is-active', n === i));
+    items[i].scrollIntoView({ block: 'nearest' });
+  }
+
+  function moveMention(delta) {
+    const items = mentionButtons();
+    if (!items.length) return false;
+    const cur = items.findIndex((el) => el.classList.contains('is-active'));
+    setMentionActive((cur < 0 ? 0 : cur + delta + items.length) % items.length);
+    return true;
+  }
+
+  function chooseMention() {
+    const items = mentionButtons();
+    if (!items.length) return false;
+    const cur = items.findIndex((el) => el.classList.contains('is-active'));
+    const el = items[cur < 0 ? 0 : cur];
+    if (!el) return false;
+    insertMention(el.dataset.mention || '');
+    return true;
+  }
+
+  // Поле ввода растёт под текст до 5 строк, дальше — внутренний скролл.
+  function autoGrowComposer() {
+    const input = $('#chat-input');
+    if (!input) return;
+    input.style.height = 'auto';
+    const style = getComputedStyle(input);
+    const line = parseFloat(style.lineHeight) || 20;
+    const max = line * 5;
+    input.style.height = Math.min(input.scrollHeight, max) + 'px';
+    input.style.overflowY = input.scrollHeight > max + 1 ? 'auto' : 'hidden';
   }
 
   function insertMention(nick) {
@@ -1297,6 +1367,7 @@
     const pos = start + token.length;
     input.setSelectionRange(pos, pos);
     hideMentions();
+    autoGrowComposer();
     input.focus();
   }
 
@@ -1305,7 +1376,9 @@
     if (!box) return;
     const empty = $('.border-dashed', box);
     if (empty) box.innerHTML = '';
-    box.insertAdjacentHTML('beforeend', messageEl(m));
+    const idx = (state.messages || []).findIndex((x) => String(x.id) === String(m.id));
+    const prev = idx > 0 ? state.messages[idx - 1] : null;
+    box.insertAdjacentHTML('beforeend', messageEl(m, prev));
     icons();
     bindChatImages();
     scrollChat();
@@ -1535,7 +1608,12 @@
       toast('Выберите изображение', 'error');
       return;
     }
-    if (file.size > 20 * 1024 * 1024) {
+    const gif = (file.type || '') === 'image/gif';
+    if (gif && file.size > 8 * 1024 * 1024) {
+      toast('GIF больше 8 МБ', 'error');
+      return;
+    }
+    if (!gif && file.size > 20 * 1024 * 1024) {
       toast('Картинка больше 20 МБ', 'error');
       return;
     }
@@ -1800,7 +1878,13 @@
     const type = blob.type || (kind === 'audio' ? 'audio/webm' : 'image/jpeg');
     let ext;
     if (kind === 'image') {
-      ext = type.includes('webp') ? 'webp' : type.includes('png') ? 'png' : 'jpg';
+      ext = type.includes('webp')
+        ? 'webp'
+        : type.includes('png')
+          ? 'png'
+          : type.includes('gif')
+            ? 'gif'
+            : 'jpg';
     } else if (type.includes('mp4')) {
       ext = 'm4a';
     } else if (type.includes('ogg')) {
@@ -1823,10 +1907,13 @@
 
   async function sendPendingImage(pending, caption) {
     let blob = pending.file;
-    try {
-      blob = await compressImage(pending.file);
-    } catch (err) {
-      console.warn('[chat image]', err);
+    // GIF прогонять через canvas нельзя: анимация умрёт, уходит оригинальный файл.
+    if ((pending.file.type || '') !== 'image/gif') {
+      try {
+        blob = await compressImage(pending.file);
+      } catch (err) {
+        console.warn('[chat image]', err);
+      }
     }
     await sendMediaMessage(caption, blob, 'image');
   }
@@ -3184,6 +3271,7 @@
     $('#view')?.addEventListener('input', (e) => {
       if (e.target.id === 'chat-input') {
         showMentions(e.target);
+        autoGrowComposer();
         return;
       }
       if (e.target.id !== 'member-search') return;
@@ -3205,6 +3293,7 @@
       const pending = state.pendingImage;
       if (!val && !pending) return;
       input.value = '';
+      autoGrowComposer();
       hideMentions();
       if (pending) {
         clearImagePreview();
@@ -3212,6 +3301,97 @@
         return;
       }
       sendMessage(val);
+    });
+
+    // Клавиатура как в ВК: Enter — отправить, Shift+Enter — перенос строки,
+    // Escape — закрыть подсказки/ответ/картинку.
+    $('#view')?.addEventListener('keydown', (e) => {
+      const input = e.target.closest && e.target.closest('#chat-input');
+      if (!input || e.isComposing) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (moveMention(e.key === 'ArrowDown' ? 1 : -1)) {
+          e.preventDefault();
+          return;
+        }
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && mentionButtons().length) {
+        if (chooseMention()) {
+          e.preventDefault();
+          return;
+        }
+      }
+      if (e.key === 'Escape') {
+        if (mentionButtons().length) hideMentions();
+        else if (state.replyTo) cancelReply();
+        else if (state.pendingImage) clearImagePreview();
+        else return;
+        e.preventDefault();
+        return;
+      }
+      if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      const form = $('#chat-form');
+      if (!form) return;
+      if (typeof form.requestSubmit === 'function') form.requestSubmit();
+      else form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    });
+
+    // Ctrl+V с картинкой в буфере: сразу в превью над полем ввода.
+    $('#view')?.addEventListener('paste', (e) => {
+      if (!e.target.closest || !e.target.closest('.chat-screen')) return;
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind !== 'file' || !/^image\//.test(item.type || '')) continue;
+        const file = item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        pickImage(file);
+        return;
+      }
+    });
+
+    // Drag & Drop изображения прямо в чат.
+    let dragDepth = 0;
+    const setDropLayer = (on) => {
+      const screen = $('.chat-screen');
+      const layer = $('#chat-drop');
+      if (screen) screen.classList.toggle('dragging-file', on);
+      if (layer) layer.hidden = !on;
+    };
+    const hasFiles = (e) => {
+      const types = (e.dataTransfer && e.dataTransfer.types) || [];
+      return Array.prototype.indexOf.call(types, 'Files') !== -1;
+    };
+    $('#view')?.addEventListener('dragenter', (e) => {
+      if (!e.target.closest || !e.target.closest('.chat-screen') || !hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth += 1;
+      setDropLayer(true);
+    });
+    $('#view')?.addEventListener('dragover', (e) => {
+      if (!e.target.closest || !e.target.closest('.chat-screen') || !hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    $('#view')?.addEventListener('dragleave', (e) => {
+      if (!e.target.closest || !e.target.closest('.chat-screen')) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (!dragDepth) setDropLayer(false);
+    });
+    $('#view')?.addEventListener('drop', (e) => {
+      if (!e.target.closest || !e.target.closest('.chat-screen') || !hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      setDropLayer(false);
+      const files = (e.dataTransfer && e.dataTransfer.files) || [];
+      for (let i = 0; i < files.length; i++) {
+        if (/^image\//.test(files[i].type || '')) {
+          pickImage(files[i]);
+          return;
+        }
+      }
+      if (files.length) toast('Можно прикрепить только изображение', 'error', 3000);
     });
 
     // Выбор картинки через скрепку
@@ -4223,7 +4403,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.6');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.5.0');
     });
 
     bindGlobal();

@@ -12,7 +12,7 @@
 window.CONFIG = {
   // Версия сборки: при изменении обновите также VERSION в инлайн-скрипте index.html
   // и параметры ?v= у style.css / config.js / app.js.
-  APP_VERSION: '1.4.6',
+  APP_VERSION: '1.5.0',
 
   // OneSignal (Web Push v16): REST App ID из OneSignal → Settings → Keys & IDs.
   ONESIGNAL_APP_ID: '38acf9f5-316d-49a9-bf7f-e709d4b93a28',

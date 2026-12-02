@@ -405,6 +405,18 @@ body::before {
 
 /* ---------- Chat ---------- */
 /* Список сообщений — единственная прокручиваемая зона чата */
+.chat-scroll > .msg.msg-grouped {
+  margin-top: 3px !important;
+}
+.msg-head {
+  margin-bottom: 3px;
+}
+.msg-head.is-grouped {
+  margin-bottom: 1px;
+}
+.msg-head.is-grouped .msg-nick {
+  display: none;
+}
 .chat-scroll {
   flex: 1 1 auto;
   min-height: 120px;
@@ -628,6 +640,10 @@ body::before {
 }
 .mention-item:hover {
   background: rgba(99, 102, 241, 0.18);
+}
+.mention-item.is-active {
+  background: rgba(99, 102, 241, 0.24);
+  color: #eef2ff;
 }
 .mention-at {
   color: #818cf8;
@@ -925,6 +941,25 @@ body.lightbox-open {
   outline: none;
 }
 .composer input::placeholder {
+  color: #475569;
+}
+/* Поле ввода чата: авто-растущая textarea (1–5 строк, дальше скролл) */
+.composer textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 112px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.35;
+  resize: none;
+  outline: none;
+  overflow-y: hidden;
+}
+.composer textarea::placeholder {
   color: #475569;
 }
 .send-btn {
@@ -1461,6 +1496,61 @@ body.is-chat #view {
   touch-action: manipulation;
 }
 
+/* ---------- Оверлей «перетащите изображение» ---------- */
+.chat-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  border: 2px dashed rgba(129, 140, 248, 0.7);
+  border-radius: 1.1rem;
+  background: rgba(30, 27, 75, 0.72);
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+.chat-drop[hidden] {
+  display: none;
+}
+.chat-drop-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  color: #e0e7ff;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+.chat-drop-inner svg {
+  width: 30px;
+  height: 30px;
+  color: #a5b4fc;
+}
+
+/* ---------- ПК: компактная лента в стиле ВК ---------- */
+@media (min-width: 1024px) {
+  .msg {
+    max-width: 72%;
+  }
+  .msg-reply,
+  .msg-del {
+    opacity: 0;
+    transition: opacity 0.15s ease, color 0.15s ease;
+  }
+  .msg:hover .msg-reply,
+  .msg:hover .msg-del,
+  .msg:focus-within .msg-reply,
+  .msg:focus-within .msg-del {
+    opacity: 1;
+  }
+}
+
 /* ---------- Индикатор версии ---------- */
 .app-version {
   margin: 0;
@@ -1695,7 +1785,7 @@ body.is-chat .app-version-fixed {
   .chat-screen {
     position: relative;
     inset: auto;
-    height: calc(100dvh - var(--hdr) - 48px);
+    height: calc(100dvh - var(--hdr) - 32px);
     max-width: none;
     margin: 0;
     padding: 16px 16px 0;
