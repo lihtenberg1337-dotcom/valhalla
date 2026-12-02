@@ -2223,3 +2223,31 @@ body.update-locked {
   line-height: 1.55;
   color: #94a3b8;
 }
+
+/* Логотип клана: скрытый вход Разраба по удержанию */
+.brand-logo {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: box-shadow 0.25s ease, transform 0.25s ease;
+}
+.brand-logo.is-holding {
+  animation: brand-hold 1s ease-in-out infinite;
+}
+@keyframes brand-hold {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(129, 140, 248, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(129, 140, 248, 0.18), 0 0 22px 4px rgba(99, 102, 241, 0.55);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brand-logo.is-holding {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.6);
+  }
+}

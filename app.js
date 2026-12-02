@@ -3235,7 +3235,7 @@
       </form>
       <form id="devlog-form" class="mt-3 grid gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
         <p class="text-[12px] font-semibold text-slate-100">Новая запись Dev-лога</p>
-        <label class="fld"><span>Версия</span><input name="version" class="inp" maxlength="12" placeholder="1.7.0" /></label>
+        <label class="fld"><span>Версия</span><input name="version" class="inp" maxlength="12" placeholder="1.7.1" /></label>
         <label class="fld"><span>Заголовок</span><input name="title" class="inp" maxlength="80" placeholder="Что нового" /></label>
         <label class="fld"><span>Изменения (по одному в строке)</span>
           <textarea name="changes" class="inp" rows="4" placeholder="Эмодзи и стикеры в чате&#10;Профили игроков"></textarea>
@@ -3686,10 +3686,43 @@
     switchTab('admin');
   }
 
-  // Скрытый вход для Разраба: 5 быстрых кликов по индикатору версии.
-  let versionTaps = 0;
-  let versionTapTimer = null;
-  let versionShowTimer = null;
+  // Скрытый вход для Разраба: удержание логотипа клана в шапке 5 секунд.
+  const DEV_HOLD_MS = 5000;
+  const DEV_HOLD_HINT_MS = 500;
+  let devHoldTimer = null;
+  let devHoldHintTimer = null;
+
+  function cancelDevHold() {
+    clearTimeout(devHoldTimer);
+    clearTimeout(devHoldHintTimer);
+    devHoldTimer = null;
+    devHoldHintTimer = null;
+    $('#brand-logo')?.classList.remove('is-holding');
+  }
+
+  function bindDevHold() {
+    const logo = $('#brand-logo');
+    if (!logo || logo.dataset.holdBound) return;
+    logo.dataset.holdBound = '1';
+    logo.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      cancelDevHold();
+      // Подсказка: мягкое свечение через полсекунды удержания.
+      devHoldHintTimer = setTimeout(() => logo.classList.add('is-holding'), DEV_HOLD_HINT_MS);
+      devHoldTimer = setTimeout(() => {
+        cancelDevHold();
+        openDevCodeSheet();
+      }, DEV_HOLD_MS);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) =>
+      logo.addEventListener(evt, cancelDevHold)
+    );
+    logo.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      cancelDevHold();
+    });
+    logo.addEventListener('dragstart', (e) => e.preventDefault());
+  }
 
   function openDevCodeSheet() {
     openSheet({
@@ -3736,25 +3769,8 @@
     $$('[data-app-version]').forEach((el) => {
       if (el.dataset.tapBound) return;
       el.dataset.tapBound = '1';
-      el.title = 'Версия сборки';
-      el.addEventListener('click', () => {
-        versionTaps += 1;
-        clearTimeout(versionTapTimer);
-        clearTimeout(versionShowTimer);
-        if (versionTaps >= 5) {
-          versionTaps = 0;
-          openDevCodeSheet();
-          return;
-        }
-        // Одиночный тап — Dev-лог, серия из пяти — окно кода Разраба.
-        versionShowTimer = setTimeout(() => {
-          if (versionTaps === 1) openDevlogSheet();
-          versionTaps = 0;
-        }, 340);
-        versionTapTimer = setTimeout(() => {
-          versionTaps = 0;
-        }, 1600);
-      });
+      el.title = 'Что нового';
+      el.addEventListener('click', () => openDevlogSheet());
     });
   }
 
@@ -5032,11 +5048,12 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.0');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.1');
     });
 
     bindGlobal();
     bindVersionTaps();
+    bindDevHold();
     syncHeaderHeight();
     window.addEventListener('resize', syncHeaderHeight);
     window.addEventListener('orientationchange', syncHeaderHeight);
