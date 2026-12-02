@@ -3901,8 +3901,24 @@
           url: chatPushUrl(),
         }),
       });
-      if (res.ok) toast('Тестовый пуш отправлен — проверьте уведомления на телефоне', 'success', 4200);
-      else toast(`Push-воркер ответил HTTP ${res.status}`, 'error', 4400);
+      const data = await res.json().catch(() => null);
+      const recipients = data && typeof data.recipients === 'number' ? data.recipients : null;
+      if (!res.ok || (data && data.ok === false)) {
+        const raw =
+          (data && (data.error || data.warning)) ||
+          (data && data.onesignal && data.onesignal.errors && data.onesignal.errors[0]) ||
+          `HTTP ${res.status}`;
+        const why = typeof raw === 'string' ? raw : JSON.stringify(raw);
+        const hint = data && data.needSubscribers ? 'Включите уведомления на этом устройстве' : '';
+        toast(`Пуш не ушёл: ${why}${hint ? ' — ' + hint : ''}`, 'error', 7200);
+        return;
+      }
+      if (recipients === 0) {
+        toast('Пуш принят, но получателей 0 — включите уведомления на устройстве', 'error', 6200);
+        return;
+      }
+      if (recipients !== null) toast(`Тестовый пуш отправлен. Получателей: ${recipients}`, 'success', 5200);
+      else toast('Тестовый пуш отправлен — проверьте уведомления на телефоне', 'success', 4200);
     } catch (e) {
       console.warn('[push] test', e);
       toast('Не удалось связаться с push-воркером', 'error', 4200);
@@ -4311,7 +4327,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.0');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.2');
     });
 
     bindGlobal();
