@@ -3632,6 +3632,9 @@
     if (!m || !state.authed || !notifCanSend()) return;
     const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
     if (mine) return;
+    // У устройства есть серверная подписка OneSignal — то же сообщение придёт пушем.
+    // Локальное уведомление в этом случае было бы вторым, поэтому молчим.
+    if (pushOptedIn()) return;
     // Пуш нужен, только если игрок реально не смотрит этот чат прямо сейчас.
     const away = document.hidden === true || !document.hasFocus() || state.tab !== 'chat';
     if (!away) return;
@@ -3851,12 +3854,36 @@
     }
   }
 
+  // На устройстве могла остаться старая регистрация OneSignal на корне (её
+  // подписка жила отдельно от текущей на /push/) — тогда один пуш показывался
+  // дважды. Снимаем такие регистрации, но только если актуальная существует.
+  async function dropStalePushWorkers() {
+    if (!('serviceWorker' in navigator) || !navigator.serviceWorker.getRegistrations) return 0;
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      const isPush = (reg) => {
+        const worker = reg.active || reg.waiting || reg.installing;
+        return String((worker && worker.scriptURL) || '').indexOf('OneSignalSDK') !== -1;
+      };
+      const isCurrent = (reg) => /\/push\/$/.test(String(reg.scope || ''));
+      if (!regs.some((reg) => isPush(reg) && isCurrent(reg))) return 0;
+      const stale = regs.filter((reg) => isPush(reg) && !isCurrent(reg));
+      await Promise.all(stale.map((reg) => reg.unregister().catch(() => {})));
+      if (stale.length) console.info('[push] убраны устаревшие подписки OneSignal:', stale.length);
+      return stale.length;
+    } catch (e) {
+      console.warn('[push] stale workers', e);
+      return 0;
+    }
+  }
+
   function initOneSignal() {
     if (!pushSupported()) return;
     whenOneSignal(() => {
       bindPushEvents();
       syncPushNick();
       refreshNotificationsSection();
+      dropStalePushWorkers();
     });
   }
 
@@ -4491,7 +4518,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.4');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.4.5');
     });
 
     bindGlobal();
