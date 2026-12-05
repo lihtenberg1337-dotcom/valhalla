@@ -1149,7 +1149,7 @@ body::before {
 }
 .lightbox-counter {
   position: absolute;
-  top: calc(14px + env(safe-area-inset-top, 0px));
+  top: calc(env(safe-area-inset-top, 20px) + 16px);
   left: 50%;
   z-index: 2;
   padding: 5px 12px;
@@ -1199,7 +1199,7 @@ body::before {
 }
 .lightbox-x {
   position: absolute;
-  top: 14px;
+  top: calc(env(safe-area-inset-top, 20px) + 16px);
   right: 14px;
   display: grid;
   place-items: center;
@@ -1217,6 +1217,17 @@ body::before {
 }
 body.lightbox-open {
   overflow: hidden;
+}
+/* iPhone: кнопки не должны прятаться под чёлкой/статус-баром — минимум 48px сверху */
+@media (max-width: 1023px) {
+  .lightbox-x,
+  .lightbox-counter {
+    top: max(48px, calc(env(safe-area-inset-top, 20px) + 16px));
+  }
+  .lightbox {
+    padding: max(64px, calc(env(safe-area-inset-top, 20px) + 32px)) 12px
+      calc(16px + env(safe-area-inset-bottom, 0px));
+  }
 }
 .composer input {
   flex: 1;
@@ -1769,7 +1780,9 @@ body.is-chat #view {
   flex-shrink: 0;
   /* Сплошная непрозрачная подложка от поля ввода до низа экрана */
   margin-inline: -16px;
-  padding: 8px 16px calc(84px + env(safe-area-inset-bottom));
+  margin-bottom: 0;
+  /* снизу зарезервировано место под плавающий таб-бар */
+  padding: 8px 16px calc(76px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid rgba(148, 163, 184, 0.1);
   background: #090d16;
   touch-action: none;
@@ -1777,18 +1790,40 @@ body.is-chat #view {
 }
 .chat-dock .composer {
   margin-top: 0;
+  margin-bottom: 0;
 }
 
-/* Экранная клавиатура на телефоне: таб-бар скрыт, док ввода над клавиатурой */
+/* Экранная клавиатура на телефоне: таб-бар скрыт, док ввода прижат к клавиатуре */
 @media (max-width: 1023px) {
   body.kb-open .tabbar {
     display: none;
   }
+  /* Компактные отступы вокруг строки ввода: 6px сверху, 6px внутри панели */
+  .chat-dock {
+    padding-top: 6px;
+  }
+  .chat-dock .composer {
+    padding: 6px 8px;
+  }
   body.kb-open .chat-screen {
     bottom: var(--kb-inset, 0px);
+    padding-bottom: 0;
+    margin-bottom: 0;
   }
+  /* Клавиатура открыта: таб-бара нет, поэтому нижний отступ обнуляем полностью —
+     иначе над клавиатурой остаётся пустая чёрная полоса (safe-area + запас). */
   body.kb-open .chat-dock {
-    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    padding-top: 6px;
+    padding-bottom: 0;
+    margin-bottom: 0;
+    border-bottom: 0;
+  }
+  body.kb-open .chat-dock .composer {
+    padding: 6px 8px;
+    margin-bottom: 0;
+  }
+  body.kb-open .chat-feed {
+    margin-bottom: 0;
   }
 }
 .chat-dock input,

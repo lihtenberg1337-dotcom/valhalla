@@ -5494,6 +5494,11 @@
         const dx = e.clientX - lbPress.x;
         const dy = e.clientY - lbPress.y;
         lbPress = null;
+        // Свайп вниз закрывает просмотрщик (как в мессенджерах).
+        if (dy >= 60 && dy > Math.abs(dx) * 1.2) {
+          closeLightbox();
+          return;
+        }
         if (Math.abs(dx) < 46 || Math.abs(dx) < Math.abs(dy)) return;
         stepLightbox(dx < 0 ? 1 : -1);
       });
