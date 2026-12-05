@@ -5,7 +5,7 @@
    сам чистит кэши при смене APP_VERSION.
    ============================================================ */
 
-const CACHE = 'valhalla-static-v15';
+const CACHE = 'valhalla-static-v16';
 const CORE = ['./', './index.html', './style.css', './config.js', './app.js', './icon.svg', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

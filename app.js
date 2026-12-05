@@ -41,6 +41,9 @@
     messages: [],
     punishments: [],
     members: [],
+    shopItems: [],
+    memberTags: [],
+    coinsReady: false,
     cw: [],
     promos: [],
     events: [],
@@ -394,7 +397,7 @@
 
     // 1. Критичные данные стартового экрана — их ждём, чтобы быстро открыть портал.
     const critical = {
-      members: sb.from('members').select('id, nick, role, created_at, bio, avatar_url, main_class, custom_tag, tag_color').order('nick', { ascending: true }),
+      members: sb.from('members').select('id, nick, role, created_at, bio, avatar_url, custom_tag, tag_color').order('nick', { ascending: true }),
       promocodes: sb.from('promocodes').select('*').order('created_at', { ascending: false }),
       events: sb.from('events').select('*').order('starts_at', { ascending: true }),
     };
@@ -417,10 +420,11 @@
     };
     const backgroundKeys = Object.keys(background);
     Promise.all(backgroundKeys.map((k) => background[k]))
-      .then((results) => {
+      .then(async (results) => {
         tableErrors.push(...applyResults(backgroundKeys, results));
         state.dbError = state.dbError || tableErrors[0] || '';
         mergeMessages((state.messages || []).slice().reverse());
+        await loadShopData();
         renderAfterBackgroundLoad();
       })
       .catch((err) => console.warn('[supabase background]', err));
@@ -437,6 +441,8 @@
       rules: 'rules',
       devlog: 'devlog',
       punishments: 'punishments',
+      shop_items: 'shopItems',
+      member_tags: 'memberTags',
     };
     const { data, error } = await sb.from(table).select('*');
     if (error) {
@@ -447,6 +453,35 @@
     const key = map[table];
     state[key] = data || [];
     if (table === 'members') syncRoleFromDb();
+  }
+
+  // Валюта и магазин. Пока миграция schema.sql не выполнена, портал работает как раньше.
+  async function loadShopData() {
+    if (DEMO) return;
+    try {
+      const { data, error } = await sb.from('members').select('id, coins');
+      if (!error && data) {
+        state.coinsReady = true;
+        data.forEach((row) => {
+          const m = (state.members || []).find((x) => String(x.id) === String(row.id));
+          if (m) m.coins = Number(row.coins) || 0;
+        });
+      }
+    } catch (e) {
+      console.warn('[coins]', e);
+    }
+    try {
+      const { data, error } = await sb.from('shop_items').select('*').order('price', { ascending: true });
+      if (!error) state.shopItems = data || [];
+    } catch (e) {
+      console.warn('[shop]', e);
+    }
+    try {
+      const { data, error } = await sb.from('member_tags').select('*');
+      if (!error) state.memberTags = data || [];
+    } catch (e) {
+      console.warn('[tags]', e);
+    }
   }
 
   /* ============================================================
@@ -879,8 +914,6 @@
     { id: 'noob', glyph: '🤡', label: 'Нуб', caption: 'Дружеский подкол' },
   ];
 
-  const CLASS_OPTIONS = ['Воин', 'Танк', 'Стрелок', 'Маг', 'Хиллер', 'Убийца', 'Бард', 'Страж'];
-
   const TAG_COLORS = [
     ['#6366f1', 'Индиго'],
     ['#10b981', 'Изумрудный'],
@@ -920,6 +953,39 @@
     const raw = String(member.tag_color || '').trim();
     const color = /^#[0-9a-f]{3,8}$/i.test(raw) ? raw : '#6366f1';
     return `<span class="tag-pill" style="--tag-color:${esc(color)}">${esc(tag)}</span>`;
+  }
+
+  const START_COINS = 10000;
+
+  function coinsOf(member) {
+    const n = Number(member && member.coins);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function coinsText(value) {
+    return Math.max(0, Math.round(Number(value) || 0)).toLocaleString('ru-RU');
+  }
+
+  function coinsChip(value, extra = '') {
+    return `<span class="coins-pill ${extra}"><i data-lucide="coins"></i>${coinsText(value)}</span>`;
+  }
+
+  function shopItemById(id) {
+    return (state.shopItems || []).find((i) => String(i.id) === String(id)) || null;
+  }
+
+  function ownedTags(memberId) {
+    const ids = new Set(
+      (state.memberTags || [])
+        .filter((r) => String(r.member_id) === String(memberId))
+        .map((r) => String(r.item_id))
+    );
+    return (state.shopItems || []).filter((i) => ids.has(String(i.id)));
+  }
+
+  function isTagEquipped(item) {
+    const me = memberByNick(state.nick);
+    return !!(item && me && String(me.custom_tag || '').trim() === String(item.name).trim());
   }
 
   function avatarOf(member, size) {
@@ -2823,6 +2889,135 @@
       </div>`;
   }
 
+  /* ---------- Магазин тегов ---------- */
+  function shopCard(item, me) {
+    const owned = !!(me && ownedTags(me.id).some((t) => String(t.id) === String(item.id)));
+    const active = owned && String(me.custom_tag || '').trim() === String(item.name).trim();
+    const color = /^#[0-9a-f]{3,8}$/i.test(String(item.color || '')) ? item.color : '#6366f1';
+    const label = owned ? (active ? 'Снять' : 'Надеть') : 'Купить';
+    return `<article class="shop-card ${active ? 'is-active' : ''}" style="--tag-color:${esc(color)}">
+      <div class="shop-tag-preview"><span class="tag-pill">${esc(item.name)}</span></div>
+      <p class="shop-item-name">${esc(item.name)}</p>
+      <div class="shop-card-foot">
+        <span class="shop-price"><i data-lucide="coins"></i>${coinsText(item.price)}</span>
+        <button class="shop-buy ${owned ? 'owned' : ''}" type="button" data-buy-tag="${esc(String(item.id))}">${label}</button>
+      </div>
+    </article>`;
+  }
+
+  function renderShop() {
+    const me = memberByNick(state.nick);
+    const items = (state.shopItems || []).slice().sort((a, b) => Number(a.price) - Number(b.price));
+    return `
+      <div class="page-in space-y-4 px-4 pt-4 pb-8">
+        ${statusBanner()}
+        <section class="shop-hero">
+          <div class="min-w-0">
+            <h2 class="section-title">Магазин тегов</h2>
+            <p class="mt-0.5 text-[10.5px] text-slate-500">Префикс к нику — в чате и составе клана</p>
+          </div>
+          <div class="shop-balance">
+            <span class="shop-balance-label">Монеты</span>
+            ${coinsChip(coinsOf(me))}
+          </div>
+        </section>
+        ${
+          !state.coinsReady
+            ? `<div class="card text-[11.5px] leading-relaxed text-slate-400">
+                 Магазин включится после обновления базы портала: выполните SQL-блок из <code>schema.sql</code> в Supabase.
+               </div>`
+            : items.length
+              ? `<div class="shop-grid">${items.map((it) => shopCard(it, me)).join('')}</div>
+                 <p class="shop-hint">Купленные теги надеваются здесь или в профиле. Надеть можно только один.</p>`
+              : emptyState('Витрина пока пуста', 'shopping-bag')
+        }
+      </div>`;
+  }
+
+  async function equipTag(itemId) {
+    const me = memberByNick(state.nick);
+    if (!me || !me.id) {
+      toast('Сначала войдите в аккаунт', 'error');
+      return;
+    }
+    const item = itemId ? shopItemById(itemId) : null;
+    if (itemId && !item) return;
+    if (item && !ownedTags(me.id).some((t) => String(t.id) === String(item.id))) {
+      toast('Сначала купите этот тег', 'error');
+      return;
+    }
+    if (DEMO) return;
+    const patch = item
+      ? { custom_tag: item.name, tag_color: item.color || '#6366f1' }
+      : { custom_tag: null };
+    const { data, error } = await sb.from('members').update(patch).eq('id', me.id).select('id');
+    if (error || !data || !data.length) {
+      toast(`Не удалось изменить тег: ${(error && error.message) || 'RLS блокирует UPDATE в members'}`, 'error', 6200);
+      return;
+    }
+    await reload('members');
+    toast(item ? `Тег «${item.name}» надет` : 'Тег снят', 'success');
+    if ($('#profile-card')) {
+      closeModal();
+      openProfile(state.nick);
+    } else {
+      render();
+    }
+  }
+
+  async function toggleShopTag(id) {
+    const item = shopItemById(id);
+    const me = memberByNick(state.nick);
+    if (!item || !me || !me.id) {
+      toast('Сначала войдите в аккаунт', 'error');
+      return;
+    }
+    const owned = ownedTags(me.id).some((t) => String(t.id) === String(item.id));
+    const active = String(me.custom_tag || '').trim() === String(item.name).trim();
+    if (owned) {
+      await equipTag(active ? null : item.id);
+      return;
+    }
+    if (DEMO) {
+      toast('Покупки недоступны в демо-режиме', 'error');
+      return;
+    }
+    if (!state.coinsReady) {
+      toast('Магазин ещё не настроен: выполните SQL из schema.sql', 'error', 6000);
+      return;
+    }
+    const price = Math.max(0, Number(item.price) || 0);
+    const balance = coinsOf(me);
+    if (balance < price) {
+      toast(`Не хватает ${coinsText(price - balance)} монет`, 'error');
+      return;
+    }
+    const { error: ownErr } = await sb.from('member_tags').insert({ member_id: me.id, item_id: item.id });
+    if (ownErr) {
+      if (/duplicate|unique/i.test(String(ownErr.message || ''))) {
+        await reload('member_tags');
+        toast('Этот тег уже куплен', 'info');
+        render();
+        return;
+      }
+      toast(`Не удалось купить тег: ${ownErr.message}`, 'error', 6200);
+      return;
+    }
+    const { data: upd, error: payErr } = await sb
+      .from('members')
+      .update({ coins: balance - price })
+      .eq('id', me.id)
+      .select('id');
+    if (payErr || !upd || !upd.length) {
+      toast(`Не удалось списать монеты: ${(payErr && payErr.message) || 'RLS блокирует UPDATE в members'}`, 'error', 6200);
+      return;
+    }
+    await reload('members');
+    await reload('member_tags');
+    toast(`Тег «${item.name}» куплен`, 'success');
+    render();
+  }
+
   function devlogView() {
     const list = (state.devlog || []).slice(0, 5);
     if (!list.length) return emptyState('Записей пока нет', 'scroll-text');
@@ -2881,7 +3076,7 @@
   /* ============================================================
    * 10. Роутер и рендер
    * ============================================================ */
-  const VIEWS = { home: renderHome, clan: renderClan, chat: renderChat, info: renderInfo, admin: renderAdminTab };
+  const VIEWS = { home: renderHome, clan: renderClan, chat: renderChat, shop: renderShop, info: renderInfo, admin: renderAdminTab };
 
   // Админка доступна только ролям с реальными правами: офицер, старейшина,
   // лидер, разраб. Участник не должен даже видеть вход в неё.
@@ -3033,7 +3228,7 @@
         </div>
       </div>
       <dl class="profile-facts">
-        <div><dt>Класс</dt><dd>${esc(m.main_class || 'не указан')}</dd></div>
+        <div><dt>Баланс</dt><dd>${state.coinsReady ? `${coinsText(coinsOf(m))} монет` : '—'}</dd></div>
         <div><dt>В клане с</dt><dd>${esc(joinedDate(m.created_at))}</dd></div>
       </dl>
       <p class="profile-bio">${esc(m.bio || (mine ? 'Расскажите о себе в своём профиле.' : 'Игрок пока не заполнил описание.'))}</p>`;
@@ -3045,11 +3240,12 @@
     const mine = String(name).toLowerCase() === String(state.nick || '').toLowerCase();
     openSheet({
       title: mine ? 'Мой профиль' : 'Профиль игрока',
-      subtitle: mine ? 'Аватар, класс и описание видны всему клану' : 'Карточка участника клана',
+      subtitle: mine ? 'Аватар, тег и описание видны всему клану' : 'Карточка участника клана',
       iconName: 'user-round',
       body: `<div id="profile-card">${profileCardHtml(name)}</div>${mine ? profileEditSectionHtml() : ''}`,
       onMount(sheet) {
         if (!mine) return;
+        bindProfileExtras(sheet);
         const avatarInput = $('#profile-avatar', sheet);
         if (avatarInput) {
           avatarInput.addEventListener('change', () => {
@@ -3074,21 +3270,49 @@
           <input id="profile-avatar" type="file" accept="image/*" hidden />
         </div>
         <label class="fld mt-2">
-          <span>Игровой класс</span>
-          <select id="profile-class" class="inp">
-            <option value="">не указан</option>
-            ${CLASS_OPTIONS.map(
-              (c) => `<option ${me && me.main_class === c ? 'selected' : ''}>${esc(c)}</option>`
-            ).join('')}
-          </select>
-        </label>
-        <label class="fld mt-2">
           <span>О себе (до 140 символов)</span>
           <textarea id="profile-bio" class="inp profile-bio-input" rows="2" maxlength="140"
                     placeholder="Пара слов о себе">${esc((me && me.bio) || '')}</textarea>
         </label>
         <button class="btn-primary mt-2" type="button" id="profile-save">Сохранить профиль</button>
+      </div>${myTagsHtml()}`;
+  }
+
+  // Инвентарь купленных тегов: надеть можно только один, он же показывается у ника.
+  function myTagsHtml() {
+    const me = memberByNick(state.nick);
+    if (!me) return '';
+    if (!state.coinsReady) {
+      return `<div class="profile-tags">
+        <p class="profile-tags-title"><i data-lucide="tag"></i>Мои теги</p>
+        <p class="profile-tags-empty">Инвентарь появится после обновления базы портала.</p>
       </div>`;
+    }
+    const owned = ownedTags(me.id);
+    const current = String(me.custom_tag || '').trim();
+    return `<div class="profile-tags" id="profile-tags">
+      <div class="profile-tags-head">
+        <p class="profile-tags-title"><i data-lucide="tag"></i>Мои теги</p>
+        <span class="profile-tags-count">${owned.length}</span>
+      </div>
+      ${
+        owned.length
+          ? `<div class="profile-tags-list">${owned
+              .map((item) => {
+                const active = current === String(item.name).trim();
+                const color = /^#[0-9a-f]{3,8}$/i.test(String(item.color || '')) ? item.color : '#6366f1';
+                return `<div class="profile-tag-item">
+                  <span class="tag-pill" style="--tag-color:${esc(color)}">${esc(item.name)}</span>
+                  <button class="tag-equip ${active ? 'active' : ''}" type="button"
+                          ${active ? 'data-unequip-tag="1"' : `data-equip-tag="${esc(String(item.id))}"`}>
+                    ${active ? 'Снять' : 'Надеть'}
+                  </button>
+                </div>`;
+              })
+              .join('')}</div>`
+          : `<p class="profile-tags-empty">Тегов пока нет — загляните в «Магазин».</p>`
+      }
+    </div>`;
   }
 
   async function cropAvatar(file) {
@@ -3170,9 +3394,7 @@
 
   async function saveProfile() {
     const me = memberByNick(state.nick);
-    const clsEl = $('#profile-class');
     const bioEl = $('#profile-bio');
-    const cls = String((clsEl && clsEl.value) || '').trim();
     const bio = String((bioEl && bioEl.value) || '').trim().slice(0, 140);
     if (DEMO) {
       toast('Профиль недоступен в демо-режиме', 'error');
@@ -3184,7 +3406,7 @@
     }
     const { data, error } = await sb
       .from('members')
-      .update({ main_class: cls || null, bio: bio || null })
+      .update({ bio: bio || null })
       .eq('id', me.id)
       .select('id');
     if (error) {
@@ -3267,6 +3489,7 @@
     ['cw_roster', 'Клановые войны'],
     ['punishments', 'Наказания'],
     ['members', 'Состав'],
+    ['shop', 'Магазин'],
     ['guides', 'Гайды'],
     ['rules', 'Правила'],
     ['chat', 'Чат'],
@@ -3279,6 +3502,7 @@
   function sectionAllowed(key) {
     if (key === 'chat') return canCap('chatmod');
     if (key === 'dev') return can('dev');
+    if (key === 'shop') return can('members') || can('dev');
     return can(key);
   }
 
@@ -3472,8 +3696,11 @@
                 .map(
                   (m) => `
           <div class="admin-row">
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-[12px] font-semibold text-slate-100">${tagPill(m)}${esc(m.nick)}</p>
+            <div class="admin-member-main">
+              <p class="admin-nick">${esc(m.nick)}</p>
+              <div class="admin-tag-line">
+                ${tagPill(m) || '<span class="admin-tag-none">без тега</span>'}
+              </div>
             </div>
             <select class="inp" style="max-width:7.5rem;padding:6px 8px;font-size:12px"
                     data-member-role="${esc(String(m.id ?? ''))}" aria-label="Звание ${esc(m.nick)}">
@@ -3506,11 +3733,129 @@
                    </div>`
                 : ''
             }
+            ${
+              state.coinsReady
+                ? `<div class="member-coins-row">
+                     ${coinsChip(coinsOf(m))}
+                     <input class="inp coins-input" type="number" min="1" step="100" value="500"
+                            data-coins-input="${esc(String(m.id ?? ''))}" aria-label="Сумма монет для ${esc(m.nick)}" />
+                     <button class="icon-btn" type="button" title="Начислить монеты"
+                             data-coins-op="add" data-coins-id="${esc(String(m.id ?? ''))}"><i data-lucide="plus"></i></button>
+                     <button class="icon-btn" type="button" title="Списать монеты"
+                             data-coins-op="sub" data-coins-id="${esc(String(m.id ?? ''))}"><i data-lucide="minus"></i></button>
+                   </div>`
+                : ''
+            }
           </div>`
                 )
                 .join('')
             : emptyState('Состав пока пуст', 'users')
         }
+      </div>`;
+  }
+
+  async function changeCoins(id, dir) {
+    if (!id) return;
+    const member = (state.members || []).find((m) => String(m.id) === String(id));
+    if (!member) return;
+    const input = document.querySelector(`[data-coins-input="${id}"]`);
+    const amount = Math.round(Number((input && input.value) || 0));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast('Укажите сумму больше нуля', 'error');
+      return;
+    }
+    const next = dir === 'sub' ? Math.max(0, coinsOf(member) - amount) : coinsOf(member) + amount;
+    if (DEMO) {
+      member.coins = next;
+      toast(`Баланс: ${coinsText(next)}`, 'success');
+      renderAdminBody($('#admin-body'));
+      return;
+    }
+    const { data, error } = await sb.from('members').update({ coins: next }).eq('id', id).select('id');
+    if (error || !data || !data.length) {
+      toast(`Не удалось изменить баланс: ${(error && error.message) || 'RLS блокирует UPDATE в members'}`, 'error', 6200);
+      return;
+    }
+    await reload('members');
+    await loadShopData();
+    toast(`Баланс: ${coinsText(next)}`, 'success');
+    renderAdminBody($('#admin-body'));
+    if (state.tab === 'shop') render();
+  }
+
+  async function saveShopItem(id, payload) {
+    if (DEMO) return false;
+    let patch = payload;
+    if (!patch) {
+      const priceEl = document.querySelector(`[data-shop-price="${id}"]`);
+      const colorEl = document.querySelector(`[data-shop-color="${id}"]`);
+      patch = {
+        price: Math.max(0, Math.round(Number((priceEl && priceEl.value) || 0))),
+        color: String((colorEl && colorEl.value) || '#6366f1'),
+      };
+    }
+    if (id) {
+      const { data, error } = await sb.from('shop_items').update(patch).eq('id', id).select('id');
+      if (error || !data || !data.length) {
+        toast(`Не удалось сохранить тег: ${(error && error.message) || 'RLS блокирует UPDATE в shop_items'}`, 'error', 6200);
+        return false;
+      }
+    } else {
+      const { error } = await sb.from('shop_items').insert(patch);
+      if (error) {
+        toast(`Не удалось добавить тег: ${error.message}`, 'error', 6200);
+        return false;
+      }
+    }
+    await reload('shop_items');
+    toast('Магазин обновлён', 'success');
+    return true;
+  }
+
+  function shopAdminBody() {
+    const items = (state.shopItems || []).slice().sort((a, b) => Number(a.price) - Number(b.price));
+    if (!state.coinsReady) {
+      return `
+        <div class="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-amber-100/80">
+          Выполните SQL-блок из <code>schema.sql</code> в Supabase, чтобы включить магазин.
+        </div>`;
+    }
+    return `
+      <p class="mt-3 text-[11px] leading-relaxed text-slate-500">
+        Теги витрины: название, цвет и цена в монетах. Игроки покупают их во вкладке «Магазин»,
+        а надевают в своём профиле.
+      </p>
+      <form id="shop-add-form" class="mt-3 grid grid-cols-2 gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <label class="fld col-span-2"><span>Название тега</span>
+          <input name="name" class="inp" required maxlength="16" placeholder="Легенда" />
+        </label>
+        <label class="fld"><span>Цена, монет</span>
+          <input name="price" type="number" min="100" max="100000" step="100" class="inp" value="1500" required />
+        </label>
+        <label class="fld"><span>Цвет</span>
+          <select name="color" class="inp">
+            ${TAG_COLORS.map(([hex, name]) => `<option value="${hex}">${name}</option>`).join('')}
+          </select>
+        </label>
+        <button class="btn-primary col-span-2" type="submit">Добавить тег</button>
+      </form>
+      <div class="mt-3 space-y-1.5">
+        ${items
+                .map(
+                  (it) => `<div class="admin-row shop-admin-row">
+                    <span class="tag-pill" style="--tag-color:${esc(it.color || '#6366f1')}">${esc(it.name)}</span>
+                    <input class="inp shop-admin-price" type="number" min="0" step="100" value="${Number(it.price) || 0}"
+                           data-shop-price="${esc(String(it.id))}" aria-label="Цена ${esc(it.name)}" />
+                    <input class="shop-admin-color" type="color" value="${esc(/^#[0-9a-f]{6}$/i.test(String(it.color || '')) ? it.color : '#6366f1')}"
+                           data-shop-color="${esc(String(it.id))}" aria-label="Цвет ${esc(it.name)}" />
+                    <button class="icon-btn" type="button" title="Сохранить"
+                            data-shop-save="${esc(String(it.id))}"><i data-lucide="check"></i></button>
+                    <button class="icon-btn danger" type="button" title="Удалить"
+                            data-del-table="shop_items" data-del-id="${esc(String(it.id))}"
+                            data-del-label="${esc(it.name)}"><i data-lucide="trash-2"></i></button>
+                  </div>`
+                )
+                .join('')}
       </div>`;
   }
 
@@ -3698,6 +4043,7 @@
     if (state.adminSection === 'punishments') body = punishmentsAdminBody();
     else if (state.adminSection === 'members') body = membersAdminBody();
     else if (state.adminSection === 'chat') body = chatAdminBody();
+    else if (state.adminSection === 'shop') body = shopAdminBody();
     else if (state.adminSection === 'dev') body = devAdminBody();
     else body = `${adminRows(state.adminSection)}${adminForm(state.adminSection)}`;
 
@@ -3838,6 +4184,35 @@
 
     $$('[data-punish-del]', body).forEach((b) =>
       b.addEventListener('click', () => removePunishment(b.dataset.punishDel))
+    );
+
+    $$('[data-coins-op]', body).forEach((b) =>
+      b.addEventListener('click', () => changeCoins(b.dataset.coinsId, b.dataset.coinsOp))
+    );
+
+    const shopAdd = $('#shop-add-form', body);
+    if (shopAdd) {
+      shopAdd.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const data = readForm(shopAdd);
+        const name = String(data.name || '').trim().slice(0, 16);
+        if (!name) return;
+        const ok = await saveShopItem(null, {
+          name,
+          color: data.color || '#6366f1',
+          price: Math.max(0, Math.round(Number(data.price) || 0)),
+        });
+        if (ok) {
+          shopAdd.reset();
+          renderAdminBody(body);
+        }
+      });
+    }
+
+    $$('[data-shop-save]', body).forEach((b) =>
+      b.addEventListener('click', async () => {
+        if (await saveShopItem(b.dataset.shopSave)) renderAdminBody(body);
+      })
     );
 
     $$('[data-msg-del]', body).forEach((b) =>
@@ -4036,6 +4411,7 @@
   function onDataChanged() {
     if (state.tab === 'home') render();
     if (state.tab === 'clan') render();
+    if (state.tab === 'shop') render();
     if (state.tab === 'info') render();
   }
 
@@ -4191,6 +4567,11 @@
       const profileEl = e.target.closest('[data-profile]');
       if (profileEl) {
         openProfile(profileEl.dataset.profile);
+        return;
+      }
+      const shopBuy = e.target.closest('[data-buy-tag]');
+      if (shopBuy) {
+        toggleShopTag(shopBuy.dataset.buyTag);
         return;
       }
       if (e.target.closest('[data-survey-missing]')) {
@@ -5074,6 +5455,14 @@
   function bindProfileExtras(sheet) {
     if (!sheet) return;
     sheet.addEventListener('click', (e) => {
+      if (e.target.closest('[data-equip-tag]')) {
+        equipTag(e.target.closest('[data-equip-tag]').dataset.equipTag);
+        return;
+      }
+      if (e.target.closest('[data-unequip-tag]')) {
+        equipTag(null);
+        return;
+      }
       if (e.target.closest('[data-push-reconnect]')) {
         reconnectPush();
         return;
@@ -5375,12 +5764,21 @@
 
         const row = found && found[0];
         if (!row) {
-          // Новый игрок: сразу сохраняем хэш пароля.
-          const { error: insErr } = await sb.from('members').insert({
+          // Новый игрок: сразу сохраняем хэш пароля и стартовый баланс монет.
+          let { error: insErr } = await sb.from('members').insert({
             nick,
             role: 'Участник',
             password_hash: hash,
+            coins: START_COINS,
           });
+          // Старая база без колонки coins: регистрируем без баланса, вход важнее.
+          if (insErr && /coins/i.test(String(insErr.message || ''))) {
+            ({ error: insErr } = await sb.from('members').insert({
+              nick,
+              role: 'Участник',
+              password_hash: hash,
+            }));
+          }
           if (insErr) throw insErr;
           state.nick = nick;
         } else if (!row.password_hash) {
@@ -5508,7 +5906,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.5');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.8.0');
     });
 
     bindGlobal();

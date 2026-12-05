@@ -437,3 +437,52 @@ drop policy if exists "public read devlog"  on public.devlog;
 drop policy if exists "public write devlog" on public.devlog;
 create policy "public read devlog"  on public.devlog for select using (true);
 create policy "public write devlog" on public.devlog for all using (true) with check (true);
+
+-- =====================================================================
+-- Миграция 1.8.0: внутренняя валюта, магазин тегов и инвентарь игрока
+-- Выполните этот блок в SQL Editor Supabase.
+-- =====================================================================
+
+-- Баланс монет. ADD COLUMN ... DEFAULT заполняет 10 000 всем существующим игрокам.
+alter table public.members add column if not exists coins bigint not null default 10000;
+
+create table if not exists public.shop_items (
+  id         uuid primary key default gen_random_uuid(),
+  name       text        not null unique,
+  color      text        not null default '#6366f1',
+  price      int         not null default 1500 check (price >= 0),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.member_tags (
+  id         uuid primary key default gen_random_uuid(),
+  member_id  uuid        not null references public.members(id) on delete cascade,
+  item_id    uuid        not null references public.shop_items(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  unique (member_id, item_id)
+);
+
+alter table public.shop_items enable row level security;
+alter table public.member_tags enable row level security;
+
+drop policy if exists "public read shop_items"  on public.shop_items;
+drop policy if exists "public write shop_items" on public.shop_items;
+create policy "public read shop_items"  on public.shop_items for select using (true);
+create policy "public write shop_items" on public.shop_items for all using (true) with check (true);
+
+drop policy if exists "public read member_tags"  on public.member_tags;
+drop policy if exists "public write member_tags" on public.member_tags;
+create policy "public read member_tags"  on public.member_tags for select using (true);
+create policy "public write member_tags" on public.member_tags for all using (true) with check (true);
+
+-- Готовая витрина: 8 тегов с ценами 1 000–2 500 монет.
+insert into public.shop_items (name, color, price) values
+  ('Легенда',     '#f59e0b', 2500),
+  ('Валькирия',   '#ec4899', 2300),
+  ('Берсерк',     '#ef4444', 2200),
+  ('Душа клана',  '#a855f7', 2000),
+  ('Фармила',     '#10b981', 1800),
+  ('Киберспорт',  '#6366f1', 1700),
+  ('Охотник',     '#38bdf8', 1500),
+  ('Титан',       '#94a3b8', 1000)
+on conflict (name) do nothing;

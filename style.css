@@ -131,6 +131,7 @@ body::before {
 .tab-btn {
   display: flex;
   flex: 1 1 0;
+  min-width: 0;
   flex-direction: column;
   align-items: center;
   gap: 3px;
@@ -148,6 +149,12 @@ body::before {
 .tab-btn svg {
   width: 20px;
   height: 20px;
+}
+.tab-btn span:not(.tab-badge) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tab-btn.active {
   color: #c7d2fe;
@@ -1401,6 +1408,7 @@ body.lightbox-open {
 }
 .admin-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -2274,6 +2282,9 @@ body.update-locked {
 /* Кастомный тег перед ником */
 .tag-pill {
   display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-right: 5px;
   padding: 1px 6px;
   border-radius: 999px;
@@ -2542,4 +2553,280 @@ body.update-locked {
     animation: none;
     box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.6);
   }
+}
+
+/* =====================================================================
+   Монеты, магазин тегов и инвентарь профиля (1.8.0)
+   ===================================================================== */
+.coins-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+  font-size: 11.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.coins-pill svg {
+  width: 14px;
+  height: 14px;
+}
+
+.shop-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  border-radius: 1rem;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(124, 58, 237, 0.12));
+}
+.shop-balance {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+.shop-balance-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #a5b4fc;
+}
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.shop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: linear-gradient(160deg, rgba(30, 41, 59, 0.55), rgba(15, 23, 42, 0.85));
+}
+.shop-card.is-active {
+  border-color: color-mix(in srgb, var(--tag-color, #6366f1) 55%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(99, 102, 241, 0.25);
+}
+.shop-tag-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 54px;
+  border-radius: 0.75rem;
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--tag-color, #6366f1) 28%, transparent), rgba(15, 23, 42, 0.35));
+}
+.shop-tag-preview .tag-pill {
+  margin-right: 0;
+  padding: 3px 9px;
+  font-size: 10.5px;
+}
+.shop-item-name {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shop-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+}
+.shop-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fcd34d;
+  font-variant-numeric: tabular-nums;
+}
+.shop-price svg {
+  width: 13px;
+  height: 13px;
+}
+.shop-buy {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 0.6rem;
+  background: linear-gradient(150deg, #6366f1, #7c3aed);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.18s ease;
+}
+.shop-buy.owned {
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+  box-shadow: inset 0 0 0 1px rgba(99, 102, 241, 0.35);
+}
+.shop-buy:hover {
+  filter: brightness(1.08);
+}
+.shop-buy:active {
+  transform: scale(0.96);
+}
+.shop-hint {
+  font-size: 10.5px;
+  color: #64748b;
+  text-align: center;
+}
+@media (min-width: 640px) {
+  .shop-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.profile-tags {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: rgba(15, 23, 42, 0.55);
+}
+.profile-tags-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.profile-tags-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.profile-tags-title svg {
+  width: 14px;
+  height: 14px;
+  color: #a5b4fc;
+}
+.profile-tags-count {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+  font-size: 10px;
+  font-weight: 800;
+}
+.profile-tags-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 9px;
+}
+.profile-tag-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 0.7rem;
+}
+.profile-tag-item .tag-pill {
+  margin-right: 0;
+}
+.tag-equip {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  color: #c7d2fe;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tag-equip.active {
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.12);
+  color: #fca5a5;
+}
+.profile-tags-empty {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.admin-member-main {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.admin-nick {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.admin-tag-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.admin-tag-line .tag-pill {
+  max-width: 9.5rem;
+  margin-right: 0;
+}
+.admin-tag-none {
+  font-size: 9.5px;
+  color: #475569;
+}
+.member-coins-row {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: 6px;
+}
+.member-coins-row .coins-pill {
+  flex-shrink: 0;
+}
+.coins-input {
+  width: 76px;
+  padding: 5px 7px;
+  font-size: 11px;
+}
+.shop-admin-row {
+  gap: 6px;
+}
+.shop-admin-price {
+  width: 88px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+.shop-admin-color {
+  width: 40px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: rgba(15, 23, 42, 0.6);
+  cursor: pointer;
 }
