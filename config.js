@@ -12,7 +12,11 @@
 window.CONFIG = {
   // Версия сборки: при изменении обновите также VERSION в инлайн-скрипте index.html
   // и параметры ?v= у style.css / config.js / app.js.
-  APP_VERSION: '1.7.1',
+  APP_VERSION: '1.7.2',
+
+  // Ссылка на опрос: кнопка «Опрос» в шапке чата открывает её в новой вкладке.
+  // Замените заглушку на ссылку Google-формы, например https://forms.gle/xxxx
+  SURVEY_URL: '[ВСТАВЬ_ССЫЛКУ_НА_ГУГЛ_ФОРМУ]',
 
   // OneSignal (Web Push v16): REST App ID из OneSignal → Settings → Keys & IDs.
   ONESIGNAL_APP_ID: '38acf9f5-316d-49a9-bf7f-e709d4b93a28',

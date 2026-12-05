@@ -345,8 +345,6 @@
     if (!state.authed) return;
     if (state.tab === 'chat' && $('#chat-scroll')) {
       renderMessages();
-      const count = $('#chat-count');
-      if (count) count.textContent = String(state.messages.length);
       refreshUnread();
       return;
     }
@@ -1091,8 +1089,8 @@
   /* ============================================================
    * 8. Вкладка «Чат»
    * ============================================================ */
-  // Группировка как в ВК: подряд идущие сообщения одного автора (до 2 минут,
-  // без реплая) идут одной серией — без повторного ника и с отступом 3px.
+  // Группировка как в ВК: подряд идущие сообщения одного автора (до 3 минут,
+  // без реплая) идут одной серией — аватар и ник только у первого, отступ 4px.
   function sameAuthor(a, b) {
     if (!a || !b) return false;
     return String(a.nick || '').trim().toLowerCase() === String(b.nick || '').trim().toLowerCase();
@@ -1105,7 +1103,7 @@
     const t1 = Date.parse(prev.created_at || 0);
     const t2 = Date.parse(m.created_at || 0);
     if (!Number.isFinite(t1) || !Number.isFinite(t2)) return false;
-    return Math.abs(t2 - t1) < 2 * 60 * 1000;
+    return Math.abs(t2 - t1) < 3 * 60 * 1000;
   }
 
   function messageEl(m, prev) {
@@ -1171,6 +1169,21 @@
     if (state.tab === 'chat') render();
   }
 
+  /* ---------- Плашка опроса под заголовком чата ---------- */
+  function surveyUrl() {
+    const raw = String((CFG && CFG.SURVEY_URL) || '').trim();
+    return /^https?:\/\//i.test(raw) ? raw : '';
+  }
+
+  function surveyBar() {
+    const url = surveyUrl();
+    return `
+      <a class="survey-bar" href="${esc(url || '#')}"${url ? ' target="_blank" rel="noopener noreferrer"' : ' data-survey-missing'} data-survey>
+        <span class="survey-bar-text">Есть минутка? Помогите улучшить портал</span>
+        <span class="survey-bar-btn">Опрос</span>
+      </a>`;
+  }
+
   function renderChat() {
     const pen = myPenalty(['mute', 'ban']);
     const muted = !!pen;
@@ -1183,16 +1196,15 @@
           </div>
         </div>
         ${statusBanner()}
-        <div class="mt-3 flex shrink-0 items-center justify-between">
-          <div>
-            <h2 class="section-title">Общий чат</h2>
-            <p class="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-500">
-              <span class="h-1.5 w-1.5 rounded-full ${DEMO ? 'bg-amber-400' : 'bg-emerald-400'}"></span>
-              ${DEMO ? 'локальный режим' : 'общий канал клана'}
-            </p>
-          </div>
-          <span id="chat-count" class="badge role-member">${state.messages.length}</span>
+        <div class="mt-3 shrink-0">
+          <h2 class="section-title">Общий чат</h2>
+          <p class="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-500">
+            <span class="h-1.5 w-1.5 rounded-full ${DEMO ? 'bg-amber-400' : 'bg-emerald-400'}"></span>
+            ${DEMO ? 'локальный режим' : 'общий канал клана'}
+          </p>
         </div>
+
+        ${surveyBar()}
 
         <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5"></div>
 
@@ -1239,7 +1251,7 @@
               <i data-lucide="paperclip"></i>
             </button>
             <textarea id="chat-input" class="chat-input" rows="1"
-                      placeholder="${muted ? 'Отправка сообщений заблокирована' : state.nick ? 'Сообщение как ' + esc(state.nick) : 'Ваше сообщение…'}"
+                      placeholder="${muted ? 'Отправка сообщений заблокирована' : 'Сообщение...'}"
                       maxlength="600" enterkeyhint="send" aria-label="Сообщение" ${muted ? 'disabled' : ''}></textarea>
             <button class="composer-icon" type="button" data-chat-mic aria-label="Голосовое сообщение" title="Голосовое" ${muted ? 'disabled' : ''}>
               <i data-lucide="mic"></i>
@@ -1505,8 +1517,6 @@
     bindChatImages();
     scrollChat();
     markChatRead();
-    const counter = $('#chat-count');
-    if (counter) counter.textContent = state.messages.length;
   }
 
   async function sendMessage(text) {
@@ -2459,6 +2469,8 @@
           ${sectionHead('Что нового', 'Dev-лог')}
           ${devlogView()}
         </section>
+
+        <p class="info-version" data-info-version title="Что нового">v${esc(currentAppVersion() || '')}</p>
       </div>`;
   }
 
@@ -3829,6 +3841,15 @@
         openProfile(profileEl.dataset.profile);
         return;
       }
+      if (e.target.closest('[data-survey-missing]')) {
+        e.preventDefault();
+        toast('Ссылка на опрос скоро появится', 'info');
+        return;
+      }
+      if (e.target.closest('[data-info-version]')) {
+        openDevlogSheet();
+        return;
+      }
       if (e.target.closest('[data-chat-emoji]')) {
         toggleEmojiPanel();
         return;
@@ -5048,7 +5069,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.1');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.2');
     });
 
     bindGlobal();
