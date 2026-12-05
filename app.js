@@ -47,6 +47,10 @@
     pollVotes: [],
     pollEnabled: false,
     pollLoaded: false,
+    stickerPacks: [],
+    stickers: [],
+    stickerPack: 'recent',
+    emojiTab: 'emoji',
     cw: [],
     promos: [],
     events: [],
@@ -427,7 +431,7 @@
         tableErrors.push(...applyResults(backgroundKeys, results));
         state.dbError = state.dbError || tableErrors[0] || '';
         mergeMessages((state.messages || []).slice().reverse());
-        await Promise.all([loadShopData(), loadPoll()]);
+        await Promise.all([loadShopData(), loadPoll(), loadStickers()]);
         renderAfterBackgroundLoad();
       })
       .catch((err) => console.warn('[supabase background]', err));
@@ -446,6 +450,8 @@
       punishments: 'punishments',
       shop_items: 'shopItems',
       member_tags: 'memberTags',
+      sticker_packs: 'stickerPacks',
+      stickers: 'stickers',
     };
     const { data, error } = await sb.from(table).select('*');
     if (error) {
@@ -485,6 +491,25 @@
     } catch (e) {
       console.warn('[tags]', e);
     }
+  }
+
+  // Стикерпаки: создаёт админ в админке, видят все участники клана.
+  async function loadStickers() {
+    if (DEMO) return;
+    try {
+      const [packsRes, itemsRes] = await Promise.all([
+        sb.from('sticker_packs').select('*').order('order_index', { ascending: true }).order('created_at', { ascending: true }),
+        sb.from('stickers').select('*').order('order_index', { ascending: true }).order('created_at', { ascending: true }),
+      ]);
+      if (!packsRes.error) state.stickerPacks = packsRes.data || [];
+      else console.warn('[sticker packs]', packsRes.error.message);
+      if (!itemsRes.error) state.stickers = itemsRes.data || [];
+      else console.warn('[stickers]', itemsRes.error.message);
+    } catch (e) {
+      console.warn('[stickers]', e);
+    }
+    const exists = (state.stickerPacks || []).some((pk) => String(pk.id) === String(state.stickerPack));
+    if (!exists) state.stickerPack = 'recent';
   }
 
   // Опрос: голоса в Supabase, один голос на ник с возможностью переголосовать.
@@ -1147,18 +1172,65 @@
     return CHAT_STICKERS.find((s) => s.id === String(id || '')) || null;
   }
 
-  function parseSticker(text) {
-    const match = String(text || '').trim().match(/^\[sticker:([a-z0-9_-]{1,32})\]$/i);
-    return match ? stickerById(match[1]) : null;
+  function customStickerById(id) {
+    return (state.stickers || []).find((st) => String(st.id) === String(id || '')) || null;
   }
 
-  function stickerHtml(st) {
-    return `
+  function stickersOfPack(packId) {
+    return (state.stickers || []).filter((st) => String(st.pack_id) === String(packId));
+  }
+
+  // Сообщение-стикер: [sticker:<id>]. Поддержаны и старые встроенные стикеры-глифы.
+  function parseSticker(text) {
+    const match = String(text || '').trim().match(/^\[sticker:([a-z0-9_-]{1,64})\]$/i);
+    if (!match) return null;
+    const glyphSticker = stickerById(match[1]);
+    if (glyphSticker) return { type: 'glyph', glyph: glyphSticker };
+    const imageSticker = customStickerById(match[1]);
+    return imageSticker ? { type: 'image', image: imageSticker } : null;
+  }
+
+  function stickerHtml(ref) {
+    if (!ref) return '';
+    if (ref.type === 'glyph') {
+      const st = ref.glyph;
+      return `
       <div class="sticker-card" title="${esc(st.caption)}">
         <span class="sticker-glyph">${st.glyph}</span>
         <span class="sticker-label">${esc(st.label)}</span>
         <span class="sticker-caption">${esc(st.caption)}</span>
       </div>`;
+    }
+    const img = ref.image;
+    return `<img class="msg-sticker-img" src="${esc(img.image_url)}" alt="Стикер" loading="lazy" />`;
+  }
+
+  // «Недавние стикеры» пользователя: до 8 id в localStorage.
+  const STICKER_RECENT_KEY = 'valhalla.stickerRecent';
+  const STICKER_RECENT_MAX = 8;
+
+  function recentStickerIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STICKER_RECENT_KEY) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((id) => typeof id === 'string' && customStickerById(id))
+        .slice(0, STICKER_RECENT_MAX);
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function rememberSticker(id) {
+    const next = [String(id)]
+      .concat(recentStickerIds().filter((x) => String(x) !== String(id)))
+      .slice(0, STICKER_RECENT_MAX);
+    try {
+      localStorage.setItem(STICKER_RECENT_KEY, JSON.stringify(next));
+    } catch (err) {
+      /* приватный режим — просто не запоминаем */
+    }
+    return next;
   }
 
   function memberByNick(nick) {
@@ -1695,23 +1767,18 @@
           </div>
           <div id="chat-emoji" class="emoji-pop" hidden>
             <div class="emoji-tabs">
-              <button class="emoji-tab active" type="button" data-emoji-tab="emoji">Эмодзи</button>
-              <button class="emoji-tab" type="button" data-emoji-tab="sticker">Стикеры</button>
+              <button class="emoji-tab ${state.emojiTab === 'sticker' ? '' : 'active'}" type="button" data-emoji-tab="emoji">Эмодзи</button>
+              <button class="emoji-tab ${state.emojiTab === 'sticker' ? 'active' : ''}" type="button" data-emoji-tab="sticker">Стикеры</button>
             </div>
             <div class="emoji-scroll thin-scroll">
-              <div id="emoji-pane" class="emoji-pane">
+              <div id="emoji-pane" class="emoji-pane" ${state.emojiTab === 'sticker' ? 'hidden' : ''}>
                 ${emojiRecentHtml()}
                 <div class="emoji-grid">
                   ${EMOJI_PICKER.map((e) => `<button class="emoji-cell" type="button" data-emoji="${esc(e)}" aria-label="${esc(e)}">${e}</button>`).join('')}
                 </div>
               </div>
-              <div id="sticker-pane" class="sticker-grid" hidden>
-                ${CHAT_STICKERS.map(
-                  (s) => `<button class="sticker-cell" type="button" data-sticker="${esc(s.id)}">
-                    <span class="sticker-cell-glyph">${s.glyph}</span>
-                    <span class="sticker-cell-label">${esc(s.label)}</span>
-                  </button>`
-                ).join('')}
+              <div id="sticker-pane" class="sticker-pane" ${state.emojiTab === 'sticker' ? '' : 'hidden'}>
+                ${stickerPaneHtml()}
               </div>
             </div>
           </div>
@@ -2067,7 +2134,7 @@
       state.messages.push(data);
       appendMessage(data);
     }
-    sendChatPush(body);
+    sendChatPush(parseSticker(body) ? 'Стикер' : body);
   }
 
   /* ---------- Медиа в чате: картинки и голосовые ---------- */
@@ -3451,6 +3518,7 @@
 
   function switchEmojiTab(tab) {
     const emoji = tab !== 'sticker';
+    state.emojiTab = emoji ? 'emoji' : 'sticker';
     $$('[data-emoji-tab]').forEach((b) =>
       b.classList.toggle('active', (b.dataset.emojiTab === 'sticker') === !emoji)
     );
@@ -3458,6 +3526,46 @@
     const stickerPane = $('#sticker-pane');
     if (emojiPane) emojiPane.hidden = !emoji;
     if (stickerPane) stickerPane.hidden = emoji;
+    if (!emoji) paintStickerPane();
+  }
+
+  function stickerCellHtml(st) {
+    return `<button class="sticker-cell" type="button" data-sticker-image="${esc(String(st.id))}" aria-label="Отправить стикер">
+      <img class="sticker-cell-img" src="${esc(st.image_url)}" alt="Стикер" loading="lazy" />
+    </button>`;
+  }
+
+  // Полоска стикерпаков + сетка 4 колонки. «Недавние» — первая вкладка.
+  function stickerPaneHtml() {
+    const packs = state.stickerPacks || [];
+    if (!packs.length) {
+      return '<p class="sticker-empty">Админ ещё не добавил стикерпаки. Они появятся здесь сразу после создания.</p>';
+    }
+    const tab = (id, label) =>
+      `<button class="sticker-pack-tab ${String(state.stickerPack) === String(id) ? 'active' : ''}" type="button" data-sticker-pack="${esc(String(id))}">${label}</button>`;
+    const strip = [tab('recent', 'Недавние')]
+      .concat(packs.map((pack) => tab(pack.id, esc(pack.title))))
+      .join('');
+    let items = [];
+    if (String(state.stickerPack) === 'recent') {
+      items = recentStickerIds().map(customStickerById).filter(Boolean);
+    } else {
+      items = stickersOfPack(state.stickerPack);
+    }
+    const grid = items.length
+      ? items.map(stickerCellHtml).join('')
+      : `<p class="sticker-empty">${
+          String(state.stickerPack) === 'recent'
+            ? 'Здесь появятся стикеры, которые вы отправляли.'
+            : 'В этом паке пока нет стикеров.'
+        }</p>`;
+    return `<div class="sticker-packs thin-scroll">${strip}</div><div class="sticker-grid">${grid}</div>`;
+  }
+
+  function paintStickerPane() {
+    const pane = $('#sticker-pane');
+    if (!pane) return;
+    pane.innerHTML = stickerPaneHtml();
   }
 
   function insertEmoji(emoji) {
@@ -3474,10 +3582,12 @@
     input.focus();
   }
 
-  function sendSticker(id) {
-    const st = stickerById(id);
+  // Стикер уходит в чат одним нажатием, пикер закрывается.
+  function sendStickerImage(id) {
+    const st = customStickerById(id);
     if (!st) return;
     toggleEmojiPanel(false);
+    rememberSticker(st.id);
     sendMessage(`[sticker:${st.id}]`);
   }
 
@@ -3757,6 +3867,7 @@
     ['members', 'Состав'],
     ['shop', 'Магазин'],
     ['poll', 'Опрос'],
+    ['stickers', 'Стикеры'],
     ['guides', 'Гайды'],
     ['rules', 'Правила'],
     ['chat', 'Чат'],
@@ -3769,7 +3880,7 @@
   function sectionAllowed(key) {
     if (key === 'chat') return canCap('chatmod');
     if (key === 'dev') return can('dev');
-    if (key === 'shop' || key === 'poll') return can('members') || can('dev');
+    if (key === 'shop' || key === 'poll' || key === 'stickers') return can('members') || can('dev');
     return can(key);
   }
 
@@ -4126,6 +4237,221 @@
       </div>`;
   }
 
+  /* ---------- Стикерпаки (админка) ---------- */
+  const STICKER_MAX_SIDE = 256;
+
+  let webpSupport = null;
+  function supportsWebp() {
+    if (webpSupport !== null) return webpSupport;
+    try {
+      const c = document.createElement('canvas');
+      c.width = 1;
+      c.height = 1;
+      webpSupport = c.toDataURL('image/webp').indexOf('data:image/webp') === 0;
+    } catch (e) {
+      webpSupport = false;
+    }
+    return webpSupport;
+  }
+
+  // Сжимаем на клиенте до 256px по длинной стороне, прозрачность сохраняем.
+  function compressSticker(file) {
+    return new Promise((resolve, reject) => {
+      const src = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, STICKER_MAX_SIDE / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || 1) * scale));
+          const h = Math.max(1, Math.round((img.height || 1) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const type = supportsWebp() ? 'image/webp' : 'image/png';
+          canvas.toBlob(
+            (blob) => {
+              URL.revokeObjectURL(src);
+              if (blob) resolve({ blob, type, ext: type === 'image/webp' ? 'webp' : 'png' });
+              else reject(new Error('не удалось сжать картинку'));
+            },
+            type,
+            0.92
+          );
+        } catch (err) {
+          URL.revokeObjectURL(src);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(src);
+        reject(new Error('не удалось прочитать картинку'));
+      };
+      img.src = src;
+    });
+  }
+
+  async function uploadStickerFile(shot, packId) {
+    const path = `stickers/${packId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${shot.ext}`;
+    const { error } = await sb.storage.from(CHAT_BUCKET).upload(path, shot.blob, {
+      cacheControl: '31536000',
+      contentType: shot.type,
+      upsert: false,
+    });
+    if (error) throw new Error(error.message || 'ошибка Storage');
+    const { data } = sb.storage.from(CHAT_BUCKET).getPublicUrl(path);
+    if (!data || !data.publicUrl) throw new Error('не удалось получить ссылку');
+    return data.publicUrl;
+  }
+
+  async function createStickerPack(form) {
+    if (DEMO) {
+      toast('Подключите Supabase, чтобы создавать стикерпаки', 'error');
+      return;
+    }
+    const fileInput = $('#sticker-files', form);
+    const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
+    if (!files.length) {
+      toast('Выберите картинки для стикеров', 'error');
+      return;
+    }
+    const title = String(new FormData(form).get('title') || '').trim().slice(0, 32);
+    if (!title) return;
+    const btn = $('button[type="submit"]', form);
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Создаём пак…';
+    }
+    let packId = '';
+    try {
+      const { data: pack, error } = await sb.from('sticker_packs').insert({ title }).select('id').single();
+      if (error || !pack) throw new Error((error && error.message) || 'RLS блокирует INSERT в sticker_packs');
+      packId = pack.id;
+      let done = 0;
+      for (const file of files) {
+        if (!/^image\//.test(file.type || '')) continue;
+        if (btn) btn.textContent = `Обрабатываем ${done + 1} из ${files.length}…`;
+        try {
+          const shot = await compressSticker(file);
+          const url = await uploadStickerFile(shot, packId);
+          const { error: insErr } = await sb.from('stickers').insert({ pack_id: packId, image_url: url, order_index: done });
+          if (insErr) throw insErr;
+          done += 1;
+        } catch (err) {
+          console.warn('[sticker upload]', file && file.name, err);
+        }
+      }
+      await loadStickers();
+      state.stickerPack = packId;
+      toast(
+        done
+          ? `Пак «${title}»: ${done} ${plural(done, 'стикер', 'стикера', 'стикеров')}`
+          : `Пак «${title}» создан, но стикеры не загрузились`,
+        done ? 'success' : 'error',
+        4600
+      );
+      renderAdminBody($('#admin-body'));
+      if (state.tab === 'chat') render();
+    } catch (e) {
+      console.error('[sticker pack]', e);
+      const hint = /relation|does not exist/i.test(String(e.message || ''))
+        ? ' Выполните SQL-блок 1.8.3 из schema.sql в Supabase.'
+        : '';
+      toast(`Не удалось создать пак: ${e.message || e}.${hint}`, 'error', 7200);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Создать стикерпак';
+      }
+    }
+  }
+
+  async function deleteSticker(id) {
+    if (DEMO) return;
+    const st = customStickerById(id);
+    if (!st) return;
+    if (!confirm('Удалить этот стикер?')) return;
+    const { data, error } = await sb.from('stickers').delete().eq('id', id).select('id');
+    if (error || !data || !data.length) {
+      toast(`Не удалось удалить стикер: ${(error && error.message) || 'RLS блокирует DELETE в stickers'}`, 'error', 6200);
+      return;
+    }
+    await deleteStorageFileByUrl(st.image_url);
+    await loadStickers();
+    toast('Стикер удалён', 'success');
+    renderAdminBody($('#admin-body'));
+    if (state.tab === 'chat') render();
+  }
+
+  async function deleteStickerPack(id) {
+    if (DEMO) return;
+    const pack = (state.stickerPacks || []).find((pk) => String(pk.id) === String(id));
+    if (!pack) return;
+    const items = stickersOfPack(id);
+    if (!confirm(`Удалить стикерпак «${pack.title}» вместе со ${items.length} ${plural(items.length, 'стикером', 'стикерами', 'стикерами')}?`)) return;
+    const { data, error } = await sb.from('sticker_packs').delete().eq('id', id).select('id');
+    if (error || !data || !data.length) {
+      toast(`Не удалось удалить пак: ${(error && error.message) || 'RLS блокирует DELETE в sticker_packs'}`, 'error', 6200);
+      return;
+    }
+    for (const it of items) await deleteStorageFileByUrl(it.image_url);
+    await loadStickers();
+    toast('Стикерпак удалён', 'success');
+    renderAdminBody($('#admin-body'));
+    if (state.tab === 'chat') render();
+  }
+
+  function stickersAdminBody() {
+    const packs = state.stickerPacks || [];
+    const rows = packs
+      .map((pack) => {
+        const items = stickersOfPack(pack.id);
+        return `<div class="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+          <div class="admin-row">
+            <p class="text-[12px] font-semibold text-slate-100">${esc(pack.title)}</p>
+            <span class="text-[10.5px] text-slate-500">${items.length} ${plural(items.length, 'стикер', 'стикера', 'стикеров')}</span>
+            <button class="icon-btn danger ml-auto" type="button" title="Удалить пак"
+                    data-sticker-pack-del="${esc(String(pack.id))}"><i data-lucide="trash-2"></i></button>
+          </div>
+          <div class="sticker-admin-grid mt-2">
+            ${
+              items.length
+                ? items
+                    .map(
+                      (it) => `<div class="sticker-admin-item">
+                        <img src="${esc(it.image_url)}" alt="Стикер" loading="lazy" />
+                        <button class="sticker-admin-x" type="button" title="Удалить стикер"
+                                data-sticker-del="${esc(String(it.id))}"><i data-lucide="x"></i></button>
+                      </div>`
+                    )
+                    .join('')
+                : '<p class="text-[10.5px] text-slate-500">Пусто</p>'
+            }
+          </div>
+        </div>`;
+      })
+      .join('');
+    return `
+      <p class="mt-3 text-[11px] leading-relaxed text-slate-500">
+        Стикерпаки сразу видны всем участникам клана в пикере чата. Картинки сжимаются на клиенте
+        до 256px по длинной стороне с сохранением прозрачности (WebP, при неподдержке — PNG).
+      </p>
+      <form id="sticker-pack-form" class="mt-3 space-y-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <label class="fld"><span>Название стикерпака</span>
+          <input name="title" class="inp" required maxlength="32" placeholder="Вальхалла" />
+        </label>
+        <label class="fld"><span>Картинки стикеров (можно сразу несколько)</span>
+          <input id="sticker-files" type="file" accept="image/*" multiple class="inp sticker-file-input" />
+        </label>
+        <p id="sticker-pack-hint" class="text-[10.5px] text-slate-500">Выбрано: 0</p>
+        <button class="btn-primary" type="submit">Создать стикерпак</button>
+      </form>
+      <div class="mt-3 space-y-2">
+        ${rows || emptyState('Стикерпаков пока нет — создайте первый', 'sticker')}
+      </div>`;
+  }
+
   const ROLE_CHECK_SQL =
     "alter table public.members drop constraint if exists members_role_check; " +
     "alter table public.members add constraint members_role_check " +
@@ -4312,6 +4638,7 @@
     else if (state.adminSection === 'chat') body = chatAdminBody();
     else if (state.adminSection === 'shop') body = shopAdminBody();
     else if (state.adminSection === 'poll') body = pollAdminBody();
+    else if (state.adminSection === 'stickers') body = stickersAdminBody();
     else if (state.adminSection === 'dev') body = devAdminBody();
     else body = `${adminRows(state.adminSection)}${adminForm(state.adminSection)}`;
 
@@ -4499,6 +4826,28 @@
       }
     });
 
+    const stickerForm = $('#sticker-pack-form', body);
+    if (stickerForm) {
+      const files = $('#sticker-files', stickerForm);
+      const hint = $('#sticker-pack-hint', stickerForm);
+      if (files) {
+        files.addEventListener('change', () => {
+          const n = files.files ? files.files.length : 0;
+          if (hint) hint.textContent = n ? `Выбрано картинок: ${n} — сожмём до 256px` : 'Выбрано: 0';
+        });
+      }
+      stickerForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await createStickerPack(stickerForm);
+      });
+    }
+    $$('[data-sticker-del]', body).forEach((b) =>
+      b.addEventListener('click', () => deleteSticker(b.dataset.stickerDel))
+    );
+    $$('[data-sticker-pack-del]', body).forEach((b) =>
+      b.addEventListener('click', () => deleteStickerPack(b.dataset.stickerPackDel))
+    );
+
     $$('[data-msg-del]', body).forEach((b) =>
       b.addEventListener('click', async () => {
         await deleteMessage(b.dataset.msgDel);
@@ -4647,7 +4996,9 @@
     // Storage: удаляем все файлы бакета до очистки таблицы.
     let removedFiles = 0;
     try {
-      removedFiles = await removeChatFiles(await listChatFiles());
+      // Файлы стикеров лежат в том же бакете — их очистка чата не трогает.
+      const chatFiles = (await listChatFiles()).filter((path) => !path.startsWith('stickers/'));
+      removedFiles = await removeChatFiles(chatFiles);
     } catch (err) {
       console.warn('[chat media clear]', err);
       toast(`Storage не очищен: ${err.message}. Сообщения удалим, файлы останутся.`, 'error', 6500);
@@ -4889,9 +5240,17 @@
         insertEmoji(emojiBtn.dataset.emoji);
         return;
       }
-      const stickerBtn = e.target.closest('[data-sticker]');
+      const packTab = e.target.closest('[data-sticker-pack]');
+      if (packTab) {
+        e.stopPropagation();
+        state.stickerPack = packTab.dataset.stickerPack;
+        paintStickerPane();
+        return;
+      }
+      const stickerBtn = e.target.closest('[data-sticker-image]');
       if (stickerBtn) {
-        sendSticker(stickerBtn.dataset.sticker);
+        e.stopPropagation();
+        sendStickerImage(stickerBtn.dataset.stickerImage);
         return;
       }
       if (!e.target.closest('#chat-emoji')) toggleEmojiPanel(false);

@@ -520,3 +520,38 @@ drop policy if exists "public read poll_votes"  on public.poll_votes;
 drop policy if exists "public write poll_votes" on public.poll_votes;
 create policy "public read poll_votes"  on public.poll_votes for select using (true);
 create policy "public write poll_votes" on public.poll_votes for all using (true) with check (true);
+
+-- =====================================================================
+-- Миграция 1.8.3: кастомные стикеры в стиле Telegram
+-- Выполните этот блок в SQL Editor Supabase.
+-- =====================================================================
+
+create table if not exists public.sticker_packs (
+  id          uuid primary key default gen_random_uuid(),
+  title       text        not null,
+  order_index int         not null default 0,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.stickers (
+  id          uuid primary key default gen_random_uuid(),
+  pack_id     uuid        not null references public.sticker_packs(id) on delete cascade,
+  image_url   text        not null,
+  order_index int         not null default 0,
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists stickers_pack_idx on public.stickers (pack_id);
+
+alter table public.sticker_packs enable row level security;
+alter table public.stickers enable row level security;
+
+drop policy if exists "public read sticker_packs"  on public.sticker_packs;
+drop policy if exists "public write sticker_packs" on public.sticker_packs;
+create policy "public read sticker_packs"  on public.sticker_packs for select using (true);
+create policy "public write sticker_packs" on public.sticker_packs for all using (true) with check (true);
+
+drop policy if exists "public read stickers"  on public.stickers;
+drop policy if exists "public write stickers" on public.stickers;
+create policy "public read stickers"  on public.stickers for select using (true);
+create policy "public write stickers" on public.stickers for all using (true) with check (true);
