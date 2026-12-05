@@ -1108,7 +1108,6 @@
 
   function messageEl(m, prev) {
     const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
-    const canDel = canCap('chatmod');
     const important = isImportantMention(m.text);
     const grouped = isGroupedWith(prev, m);
     const quote = m.reply_to_nick
@@ -1126,12 +1125,11 @@
         : '';
     return `
       <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''} ${sticker ? 'msg-sticker' : ''}" data-id="${esc(m.id ?? '')}">
+        <span class="msg-swipe-hint" aria-hidden="true"><i data-lucide="reply"></i></span>
         <div class="msg-head flex items-center gap-1.5 ${grouped ? 'is-grouped' : ''}">
           ${grouped ? '' : `<button class="msg-avatar" type="button" data-profile="${esc(m.nick || '')}" aria-label="Профиль ${esc(m.nick || 'Гость')}">${avatarOf(author, 'sm')}</button>`}
           <span class="msg-nick truncate text-[10.5px] font-semibold ${mine ? 'text-indigo-200' : 'text-slate-300'}">${tagPill(author)}<button class="msg-nick-btn" type="button" data-profile="${esc(m.nick || '')}">${esc(m.nick || 'Гость')}</button></span>
           <span class="msg-time ml-auto shrink-0 font-mono text-[9px] text-slate-500">${esc(timeHM(m.created_at || Date.now()))}</span>
-          <button class="msg-reply" type="button" data-msg-reply="${esc(String(m.id ?? ''))}" aria-label="Ответить" title="Ответить"><i data-lucide="reply"></i></button>
-          ${canDel ? `<button class="msg-del" type="button" data-msg-del="${esc(String(m.id ?? ''))}" aria-label="Удалить сообщение" title="Удалить"><i data-lucide="trash-2"></i></button>` : ''}
         </div>
         ${quote}
         ${bodyHtml}
@@ -1140,8 +1138,14 @@
   }
 
   async function deleteMessage(id) {
-    if (!canCap('chatmod') || !id) return;
+    if (!id) return;
     const target = (state.messages || []).find((m) => String(m.id) === String(id));
+    const own =
+      target && state.nick && String(target.nick || '').toLowerCase() === String(state.nick).toLowerCase();
+    if (!own && !canCap('chatmod')) {
+      toast('Удалять можно только свои сообщения', 'error');
+      return;
+    }
     if (DEMO || String(id).startsWith('local-')) {
       state.messages = state.messages.filter((m) => String(m.id) !== String(id));
       render();
@@ -1167,6 +1171,194 @@
     state.messages = state.messages.filter((m) => String(m.id) !== String(id));
     toast('Сообщение удалено', 'success');
     if (state.tab === 'chat') render();
+  }
+
+  /* ---------- Меню действий над сообщением (тап / долгий тап) ---------- */
+  const MSG_LONG_PRESS_MS = 450;
+  const MSG_SWIPE_TRIGGER = 48;
+  const MSG_SWIPE_MAX = 72;
+  let msgMenuId = '';
+  let msgPress = null;
+  let msgPressTimer = null;
+
+  function closeMsgMenu() {
+    const menu = $('#msg-menu');
+    if (menu) menu.remove();
+    $$('.msg.menu-open').forEach((el) => el.classList.remove('menu-open'));
+    msgMenuId = '';
+  }
+
+  function copyMessage(m) {
+    const raw = String((m && m.text) || '').trim();
+    const sticker = parseSticker(raw);
+    if (sticker) {
+      copyText(sticker.label);
+      return;
+    }
+    if (raw) {
+      copyText(raw);
+      return;
+    }
+    if (m && m.media_url) {
+      copyText(String(m.media_url));
+      return;
+    }
+    toast('В этом сообщении нечего копировать', 'info');
+  }
+
+  function openMsgMenu(msgEl) {
+    if (!msgEl) return;
+    const id = String(msgEl.dataset.id || '');
+    if (!id) return;
+    // Повторный тап по тому же сообщению закрывает меню.
+    if (msgMenuId === id && $('#msg-menu')) {
+      closeMsgMenu();
+      return;
+    }
+    closeMsgMenu();
+    const m = (state.messages || []).find((x) => String(x.id) === id);
+    if (!m) return;
+    const mine =
+      !!state.nick && String(m.nick || '').toLowerCase() === String(state.nick).toLowerCase();
+    const canDel = mine || canCap('chatmod');
+    const menu = document.createElement('div');
+    menu.id = 'msg-menu';
+    menu.className = 'msg-menu';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = `
+      <button type="button" role="menuitem" data-menu-act="reply"><i data-lucide="reply"></i>Ответить</button>
+      <button type="button" role="menuitem" data-menu-act="copy"><i data-lucide="copy"></i>Скопировать</button>
+      ${
+        canDel
+          ? '<button type="button" role="menuitem" class="danger" data-menu-act="delete"><i data-lucide="trash-2"></i>Удалить</button>'
+          : ''
+      }`;
+    menu.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-menu-act]');
+      if (!btn) return;
+      const act = btn.dataset.menuAct;
+      closeMsgMenu();
+      if (act === 'reply') startReply(id);
+      else if (act === 'copy') copyMessage(m);
+      else if (act === 'delete') deleteMessage(id);
+    });
+    document.body.appendChild(menu);
+    icons();
+
+    // Позиционируем рядом с пузырём, не выпуская за пределы экрана.
+    menu.style.visibility = 'hidden';
+    const box = msgEl.getBoundingClientRect();
+    const mw = menu.offsetWidth || 172;
+    const mh = menu.offsetHeight || 118;
+    const gap = 8;
+    let left = mine ? box.right - mw : box.left;
+    left = Math.max(gap, Math.min(window.innerWidth - mw - gap, left));
+    let top = box.top + 24;
+    if (top + mh > window.innerHeight - gap) top = Math.max(gap, box.bottom - mh - 6);
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.visibility = '';
+
+    msgMenuId = id;
+    msgEl.classList.add('menu-open');
+  }
+
+  function resetMsgPress() {
+    clearTimeout(msgPressTimer);
+    msgPressTimer = null;
+    const el = msgPress ? msgPress.el : null;
+    msgPress = null;
+    if (!el) return;
+    el.classList.remove('is-swiping');
+    el.style.removeProperty('transform');
+    el.style.removeProperty('--swipe');
+  }
+
+  // Тап/долгий тап открывает меню, свайп влево — ответ на сообщение.
+  function bindMessageActions() {
+    if (document.body.dataset.msgActions === '1') return;
+    document.body.dataset.msgActions = '1';
+
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const target = e.target;
+      const msgEl = target.closest ? target.closest('#chat-scroll .msg') : null;
+      if (!msgEl) {
+        if (!target.closest || !target.closest('#msg-menu')) closeMsgMenu();
+        return;
+      }
+      if (target.closest('#msg-menu')) return;
+      // Кнопки, ссылки, картинки и плееры работают как раньше; меню при этом закрываем.
+      if (target.closest('button, a, img, audio, .msg-quote, .voice, [data-lightbox]')) {
+        closeMsgMenu();
+        return;
+      }
+      resetMsgPress();
+      msgPress = {
+        el: msgEl,
+        id: String(msgEl.dataset.id || ''),
+        x: e.clientX,
+        y: e.clientY,
+        swipe: false,
+        long: false,
+      };
+      msgPressTimer = setTimeout(() => {
+        if (!msgPress) return;
+        msgPress.long = true;
+        openMsgMenu(msgPress.el);
+      }, MSG_LONG_PRESS_MS);
+    });
+
+    document.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!msgPress) return;
+        const dx = e.clientX - msgPress.x;
+        const dy = e.clientY - msgPress.y;
+        if (Math.abs(dy) > 24 && !msgPress.swipe) {
+          resetMsgPress();
+          return;
+        }
+        if (dx > 0) {
+          if (msgPress.swipe) resetMsgPress();
+          return;
+        }
+        if (dx < -8 && Math.abs(dy) < 24) {
+          msgPress.swipe = true;
+          clearTimeout(msgPressTimer);
+          msgPressTimer = null;
+          msgPress.el.style.transform = `translateX(${Math.max(-MSG_SWIPE_MAX, dx)}px)`;
+          msgPress.el.style.setProperty('--swipe', String(Math.min(1, -dx / MSG_SWIPE_TRIGGER)));
+          msgPress.el.classList.add('is-swiping');
+        }
+      },
+      { passive: true }
+    );
+
+    document.addEventListener('pointerup', (e) => {
+      if (!msgPress) return;
+      const press = msgPress;
+      const dx = e.clientX - press.x;
+      const dy = e.clientY - press.y;
+      const swiped = press.swipe && dx <= -MSG_SWIPE_TRIGGER;
+      const tapped = !press.long && Math.abs(dx) < 8 && Math.abs(dy) < 8;
+      resetMsgPress();
+      if (swiped) {
+        startReply(press.id);
+        return;
+      }
+      if (tapped) openMsgMenu(press.el);
+    });
+
+    document.addEventListener('pointercancel', resetMsgPress);
+    document.addEventListener(
+      'scroll',
+      (e) => {
+        if (e.target && e.target.id === 'chat-scroll') closeMsgMenu();
+      },
+      true
+    );
+    window.addEventListener('resize', closeMsgMenu);
   }
 
   /* ---------- Плашка опроса под заголовком чата ---------- */
@@ -1206,7 +1398,12 @@
 
         ${surveyBar()}
 
-        <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5"></div>
+        <div class="chat-feed">
+          <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5"></div>
+          <button id="chat-scroll-down" class="chat-scroll-down" type="button" aria-label="К последним сообщениям" title="Вниз" hidden>
+            <i data-lucide="arrow-down"></i>
+          </button>
+        </div>
 
         <div class="chat-dock">
         <form id="chat-form" class="composer ${muted ? 'disabled' : ''}" autocomplete="off">
@@ -1289,6 +1486,17 @@
   // Держим ли ленту «приклеенной» к низу (пользователь не отлистал вверх).
   let chatPinned = true;
 
+  function updateScrollDown() {
+    const box = $('#chat-scroll');
+    const btn = $('#chat-scroll-down');
+    if (!btn) return;
+    if (!box) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = box.scrollHeight - box.scrollTop - box.clientHeight <= 160;
+  }
+
   function scrollChat() {
     const box = $('#chat-scroll');
     if (!box) return;
@@ -1307,6 +1515,7 @@
     // Плееры и ленивые картинки меняют высоту ленты — добиваем низ после отрисовки.
     setTimeout(scrollChat, 120);
     setTimeout(scrollChat, 420);
+    updateScrollDown();
   }
 
   function renderMessages() {
@@ -1317,6 +1526,7 @@
       : emptyState('Сообщений пока нет. Напишите первым!', 'messages-square');
     icons();
     bindChatImages();
+    updateScrollDown();
   }
 
   // Скриншоты догружаются позже и «толкают» ленту — держим низ, если игрок был внизу.
@@ -1517,6 +1727,7 @@
     bindChatImages();
     scrollChat();
     markChatRead();
+    updateScrollDown();
   }
 
   async function sendMessage(text) {
@@ -4070,6 +4281,12 @@
 
     // Скрепка, микрофон, превью и панель записи
     $('#view')?.addEventListener('click', (e) => {
+      if (e.target.closest('#chat-scroll-down')) {
+        chatPinned = true;
+        const box = $('#chat-scroll');
+        if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+        return;
+      }
       if (e.target.closest('#chat-reply-x')) {
         cancelReply();
         return;
@@ -4093,6 +4310,8 @@
       if (e.target.closest('#rec-send')) stopRecording();
     });
 
+    bindMessageActions();
+
     // Лайтбокс для картинок в чате
     // Если игрок отлистал ленту вверх — перестаём «приклеивать» её к низу.
     document.addEventListener(
@@ -4101,6 +4320,7 @@
         const box = e.target;
         if (!box || box.id !== 'chat-scroll') return;
         chatPinned = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+        updateScrollDown();
       },
       true
     );
@@ -4749,18 +4969,61 @@
     return String((window.CONFIG && window.CONFIG.APP_VERSION) || '').trim();
   }
 
+  // Приводим версию к массиву чисел: 'v1.7.3' -> [1, 7, 3].
+  function normalizeVersion(value) {
+    const match = String(value || '').trim().match(/(\d+(?:\.\d+)*)/);
+    return match ? match[1].split('.').map((n) => parseInt(n, 10) || 0) : null;
+  }
+
+  // Обновление предлагаем только если версия с сервера реально новее.
+  function isNewerVersion(candidate, current) {
+    const a = normalizeVersion(candidate);
+    const b = normalizeVersion(current);
+    if (!a || !b) return false;
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i += 1) {
+      const x = a[i] || 0;
+      const y = b[i] || 0;
+      if (x !== y) return x > y;
+    }
+    return false;
+  }
+
   // Показываем полноэкранный блокирующий экран с новой и текущей версиями.
   function showUpdateScreen(serverVersion) {
     const screen = $('#update-screen');
     if (!screen) return;
+    const cur = currentAppVersion();
+    // Страховка от «обновиться с 1.7.1 на 1.7.1»: показываем только реально новее.
+    if (!isNewerVersion(serverVersion, cur)) {
+      hideUpdateScreen();
+      return;
+    }
     const newEl = $('#update-new');
     const curEl = $('#update-cur');
-    if (newEl) newEl.textContent = 'v' + serverVersion;
-    if (curEl) curEl.textContent = 'v' + (currentAppVersion() || '?');
+    if (newEl) newEl.textContent = 'v' + String(serverVersion).replace(/^v/i, '');
+    if (curEl) curEl.textContent = 'v' + (cur || '?');
     if (!screen.hidden) return;
     screen.hidden = false;
     document.body.classList.add('update-locked');
     icons();
+  }
+
+  function hideUpdateScreen() {
+    const screen = $('#update-screen');
+    document.body.classList.remove('update-locked');
+    if (screen) screen.hidden = true;
+  }
+
+  // Экран мог остаться открытым после возврата из кэша браузера (bfcache).
+  function hideStaleUpdateScreen() {
+    const screen = $('#update-screen');
+    if (!screen || screen.hidden) return;
+    const shown = String((screen.querySelector('#update-new') || {}).textContent || '')
+      .replace(/^v/i, '')
+      .trim();
+    if (isNewerVersion(shown, currentAppVersion())) return;
+    hideUpdateScreen();
   }
 
   // Читаем config.js мимо кэша: service worker и HTTP-кэш здесь не помощники.
@@ -4774,7 +5037,7 @@
       const text = await res.text();
       const match = text.match(/APP_VERSION\s*:\s*['"]([^'"]+)['"]/);
       const server = match ? String(match[1]).trim() : '';
-      if (!server || server === cur) return;
+      if (!server || !isNewerVersion(server, cur)) return;
       showUpdateScreen(server);
     } catch (e) {
       /* офлайн или сеть недоступна — тихо пропускаем */
@@ -4836,6 +5099,8 @@
     const btn = $('#update-btn');
     if (btn) btn.addEventListener('click', applyAppUpdate);
     setTimeout(checkForAppUpdate, 1500);
+    hideStaleUpdateScreen();
+    window.addEventListener('pageshow', hideStaleUpdateScreen);
     if (updateTimer) clearInterval(updateTimer);
     updateTimer = setInterval(checkForAppUpdate, UPDATE_CHECK_MS);
     document.addEventListener('visibilitychange', () => {
@@ -5069,7 +5334,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.2');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.3');
     });
 
     bindGlobal();
