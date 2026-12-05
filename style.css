@@ -2415,11 +2415,9 @@ body.update-locked {
 .emoji-pop {
   position: absolute;
   left: 8px;
-  right: 8px;
   bottom: calc(100% + 6px);
   z-index: 30;
-  max-height: 262px;
-  overflow-y: auto;
+  width: min(300px, calc(100% - 16px));
   padding: 8px;
   border: 1px solid rgba(99, 102, 241, 0.35);
   border-radius: 0.9rem;
@@ -2451,21 +2449,60 @@ body.update-locked {
   background: rgba(99, 102, 241, 0.2);
   color: #e0e7ff;
 }
+.emoji-scroll {
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  scroll-behavior: smooth;
+}
+.emoji-pane[hidden] {
+  display: none;
+}
+.emoji-recent {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+.emoji-section-title {
+  margin: 0 0 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #7c8aa5;
+}
+.emoji-recent-empty {
+  margin: 0;
+  padding: 2px 2px 4px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #64748b;
+}
 .emoji-grid {
   display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 2px;
 }
+.emoji-grid.empty {
+  display: block;
+}
 .emoji-cell {
-  padding: 4px 0;
+  display: grid;
+  place-items: center;
+  height: 34px;
+  padding: 0;
   border: 0;
   border-radius: 0.5rem;
   background: transparent;
-  font-size: 19px;
-  line-height: 1.25;
+  font-family: inherit;
+  font-size: 25px;
+  line-height: 1;
   cursor: pointer;
+  transition: background-color 0.12s ease;
 }
-.emoji-cell:hover {
+.emoji-cell:hover,
+.emoji-cell:focus-visible {
   background: rgba(99, 102, 241, 0.18);
 }
 .sticker-grid {

@@ -1106,7 +1106,19 @@
   /* ============================================================
    * 6b. Смайлы, стикеры, теги и профили
    * ============================================================ */
-  const CHAT_EMOJIS = ['⚔️', '🔥', '😂', '💀', '❤️', '👍', '👎', '🎉', '🛡️', '👑', '🏹', '🧙‍♂️', '💎', '🏆', '😭', '🤔', '👀', '⚡', '🍺', '🤝'];
+  // Эмодзи-пикер: классические жёлтые смайлы и базовые жесты (8 в ряд).
+  const EMOJI_PICKER = [
+    '😀', '😃', '😄', '😁', '😆', '😂', '🤣', '😊',
+    '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘',
+    '😗', '😋', '😛', '😜', '🤪', '🤨', '🧐', '🤓',
+    '😎', '🤩', '🥳', '😏', '😒', '😞', '😔', '😟',
+    '😕', '🙁', '😣', '😖', '😫', '😩', '🥺', '😢',
+    '😭', '😤', '😠', '😡', '🤬', '🤯', '😳', '🥵',
+    '🥶', '😱', '😨', '🤔', '🤫', '🤥', '😶', '🙄',
+    '😬', '😴', '🤤', '🤢', '🤮', '🤧', '🥴', '😵',
+    '🤠', '🤡', '💩', '👻', '💀', '🔥', '❤️', '💔',
+    '👍', '👎', '🤝', '🙏', '💪', '👏',
+  ];
 
   const CHAT_STICKERS = [
     { id: 'attack', glyph: '⚔️', label: 'В атаку!', caption: 'Вперёд, за клан' },
@@ -1686,16 +1698,21 @@
               <button class="emoji-tab active" type="button" data-emoji-tab="emoji">Эмодзи</button>
               <button class="emoji-tab" type="button" data-emoji-tab="sticker">Стикеры</button>
             </div>
-            <div id="emoji-pane" class="emoji-grid">
-              ${CHAT_EMOJIS.map((e) => `<button class="emoji-cell" type="button" data-emoji="${esc(e)}">${e}</button>`).join('')}
-            </div>
-            <div id="sticker-pane" class="sticker-grid" hidden>
-              ${CHAT_STICKERS.map(
-                (s) => `<button class="sticker-cell" type="button" data-sticker="${esc(s.id)}">
-                  <span class="sticker-cell-glyph">${s.glyph}</span>
-                  <span class="sticker-cell-label">${esc(s.label)}</span>
-                </button>`
-              ).join('')}
+            <div class="emoji-scroll thin-scroll">
+              <div id="emoji-pane" class="emoji-pane">
+                ${emojiRecentHtml()}
+                <div class="emoji-grid">
+                  ${EMOJI_PICKER.map((e) => `<button class="emoji-cell" type="button" data-emoji="${esc(e)}" aria-label="${esc(e)}">${e}</button>`).join('')}
+                </div>
+              </div>
+              <div id="sticker-pane" class="sticker-grid" hidden>
+                ${CHAT_STICKERS.map(
+                  (s) => `<button class="sticker-cell" type="button" data-sticker="${esc(s.id)}">
+                    <span class="sticker-cell-glyph">${s.glyph}</span>
+                    <span class="sticker-cell-label">${esc(s.label)}</span>
+                  </button>`
+                ).join('')}
+              </div>
             </div>
           </div>
           <div class="composer-main">
@@ -3372,6 +3389,59 @@
   }
 
   /* ---------- Панель смайликов и стикеров ---------- */
+  const EMOJI_RECENT_KEY = 'valhalla.emojiRecent';
+  const EMOJI_RECENT_MAX = 8;
+
+  // «Часто используемые»: до 8 последних смайлов из localStorage пользователя.
+  function recentEmojis() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(EMOJI_RECENT_KEY) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw.filter((e) => typeof e === 'string' && e).slice(0, EMOJI_RECENT_MAX);
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function rememberEmoji(emoji) {
+    const list = recentEmojis().filter((e) => e !== emoji);
+    list.unshift(emoji);
+    const next = list.slice(0, EMOJI_RECENT_MAX);
+    try {
+      localStorage.setItem(EMOJI_RECENT_KEY, JSON.stringify(next));
+    } catch (err) {
+      /* приватный режим / переполнение — просто не запоминаем */
+    }
+    return next;
+  }
+
+  function emojiRecentHtml() {
+    const list = recentEmojis();
+    const cells = list
+      .map((e) => `<button class="emoji-cell" type="button" data-emoji="${esc(e)}" aria-label="${esc(e)}">${e}</button>`)
+      .join('');
+    return `
+      <div class="emoji-recent">
+        <p class="emoji-section-title">Часто используемые</p>
+        <div id="emoji-recent" class="emoji-grid${list.length ? '' : ' empty'}">${
+          list.length ? cells : '<p class="emoji-recent-empty">Здесь появятся смайлы, которыми вы пользуетесь чаще всего</p>'
+        }</div>
+      </div>`;
+  }
+
+  // Обновляем только строку «Часто используемые», не трогая остальную панель.
+  function paintEmojiRecent() {
+    const box = $('#emoji-recent');
+    if (!box) return;
+    const list = recentEmojis();
+    box.classList.toggle('empty', !list.length);
+    box.innerHTML = list.length
+      ? list
+          .map((e) => `<button class="emoji-cell" type="button" data-emoji="${esc(e)}" aria-label="${esc(e)}">${e}</button>`)
+          .join('')
+      : '<p class="emoji-recent-empty">Здесь появятся смайлы, которыми вы пользуетесь чаще всего</p>';
+  }
+
   function toggleEmojiPanel(force) {
     const pop = $('#chat-emoji');
     if (!pop) return;
@@ -3398,6 +3468,8 @@
     input.value = input.value.slice(0, start) + emoji + input.value.slice(end);
     const pos = start + String(emoji).length;
     input.setSelectionRange(pos, pos);
+    rememberEmoji(emoji);
+    paintEmojiRecent();
     autoGrowComposer();
     input.focus();
   }
@@ -4774,6 +4846,11 @@
     $('#nick-btn')?.addEventListener('click', askNick);
     $('#side-logout')?.addEventListener('click', logout);
 
+    // Клик по смайлу не уводит фокус из поля ввода, иначе теряется позиция курсора.
+    $('#view')?.addEventListener('mousedown', (e) => {
+      if (e.target.closest && e.target.closest('#chat-emoji [data-emoji]')) e.preventDefault();
+    });
+
     // Делегирование кликов внутри view
     $('#view')?.addEventListener('click', (e) => {
       const profileEl = e.target.closest('[data-profile]');
@@ -4806,6 +4883,9 @@
       }
       const emojiBtn = e.target.closest('[data-emoji]');
       if (emojiBtn) {
+        // Строка «Часто используемые» перерисовывается прямо в этом клике,
+        // поэтому гасим всплытие: иначе обработчик документа решит, что клик был мимо панели.
+        e.stopPropagation();
         insertEmoji(emojiBtn.dataset.emoji);
         return;
       }
@@ -4814,8 +4894,7 @@
         sendSticker(stickerBtn.dataset.sticker);
         return;
       }
-      const emojiPanel = e.target.closest('#chat-emoji');
-      if (!emojiPanel && e.target.closest('.chat-screen')) toggleEmojiPanel(false);
+      if (!e.target.closest('#chat-emoji')) toggleEmojiPanel(false);
       const guideLinkEl = e.target.closest('.guide-body a');
       if (guideLinkEl) {
         // Ссылка открывается в новой вкладке, аккордеон гайда не сворачиваем.
@@ -4902,6 +4981,7 @@
       input.value = '';
       autoGrowComposer();
       hideMentions();
+      toggleEmojiPanel(false);
       if (pending.length) {
         clearImagePreview();
         await sendImageBatch(pending, val);
@@ -5073,6 +5153,9 @@
       true
     );
     document.addEventListener('click', (e) => {
+      // Отсоединённая цель = элемент уже перерисован, клик не считаем «мимо панели».
+      if (!e.target.isConnected) return;
+      if (!e.target.closest('#chat-emoji') && !e.target.closest('[data-chat-emoji]')) toggleEmojiPanel(false);
       if (!e.target.closest('#chat-mentions') && !e.target.closest('[data-mention]')) hideMentions();
       if (e.target.closest('#lightbox-prev')) {
         stepLightbox(-1);
