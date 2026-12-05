@@ -63,6 +63,7 @@ alter table public.members add column if not exists password_hash text;
 
 -- Миграция 1.0.8: медиа в чате (картинки и голосовые из Storage).
 alter table public.messages add column if not exists media_url  text;
+-- media_url хранит одну ссылку на файл или JSON-массив ссылок (пачка фото в одном сообщении).
 alter table public.messages add column if not exists media_type text;
 -- Ответ на конкретное сообщение (цитата в стиле ВК)
 alter table public.messages add column if not exists reply_to_id   text;

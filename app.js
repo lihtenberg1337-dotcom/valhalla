@@ -51,7 +51,7 @@
     ticker: null,
     channel: null,
     epochChannel: null,
-    pendingImage: null,
+    pendingImages: [],
     replyTo: null,
     mentionStart: -1,
     mentionCaret: -1,
@@ -1118,13 +1118,16 @@
       : '';
     const author = memberByNick(m.nick);
     const sticker = parseSticker(m.text);
+    const photoUrls = m.media_type === 'image' ? mediaUrls(m) : [];
+    const hasPhoto = photoUrls.length > 0;
+    const photoOnly = hasPhoto && !sticker && !String(m.text || '').trim() && !m.reply_to_nick;
     const bodyHtml = sticker
       ? stickerHtml(sticker)
       : m.text
         ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${highlightMentions(m.text)}</p>`
         : '';
     return `
-      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''} ${sticker ? 'msg-sticker' : ''}" data-id="${esc(m.id ?? '')}">
+      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''} ${sticker ? 'msg-sticker' : ''} ${hasPhoto ? 'msg-with-photo' : ''} ${photoOnly ? 'msg-photo-only' : ''}" data-id="${esc(m.id ?? '')}">
         <span class="msg-swipe-hint" aria-hidden="true"><i data-lucide="reply"></i></span>
         <div class="msg-head flex items-center gap-1.5 ${grouped ? 'is-grouped' : ''}">
           ${grouped ? '' : `<button class="msg-avatar" type="button" data-profile="${esc(m.nick || '')}" aria-label="Профиль ${esc(m.nick || 'Гость')}">${avatarOf(author, 'sm')}</button>`}
@@ -1154,8 +1157,10 @@
     }
     if (!confirm('Удалить это сообщение?')) return;
     stopVoiceInMessage(id);
-    // Сначала файл из бакета: после удаления строки ссылка на него потеряется.
-    if (target && target.media_url) await deleteStorageFileByUrl(target.media_url);
+    // Сначала файлы из бакета: после удаления строки ссылки на них потеряются.
+    if (target) {
+      for (const mediaUrl of mediaUrls(target)) await deleteStorageFileByUrl(mediaUrl);
+    }
     // PostgREST при RLS-блокировке отвечает 200 и не трогает строки,
     // поэтому просим вернуть удалённые строки и проверяем их количество.
     const { data, error } = await sb.from('messages').delete().eq('id', id).select('id');
@@ -1416,11 +1421,8 @@
             </div>
             <button class="chat-reply-x" type="button" id="chat-reply-x" aria-label="Отменить ответ" title="Отменить"><i data-lucide="x"></i></button>
           </div>
-          <div id="chat-preview" class="chat-preview" ${state.pendingImage ? '' : 'hidden'}>
-            <img id="chat-preview-img" alt="Превью"${state.pendingImage ? ` src="${esc(state.pendingImage.url)}"` : ''} />
-            <button class="chat-preview-x" type="button" id="chat-preview-x" aria-label="Убрать картинку" title="Убрать">
-              <i data-lucide="x"></i>
-            </button>
+          <div id="chat-preview" class="chat-preview" ${state.pendingImages.length ? '' : 'hidden'}>
+            <div id="chat-preview-list" class="chat-preview-list">${imagePreviewHtml()}</div>
           </div>
           <div id="chat-emoji" class="emoji-pop" hidden>
             <div class="emoji-tabs">
@@ -1440,7 +1442,7 @@
             </div>
           </div>
           <div class="composer-main">
-            <input id="chat-file" type="file" accept="image/*" hidden />
+            <input id="chat-file" type="file" accept="image/*" multiple hidden />
             <button class="composer-icon" type="button" data-chat-emoji aria-label="Смайлики и стикеры" title="Смайлики" ${muted ? 'disabled' : ''}>
               <i data-lucide="smile"></i>
             </button>
@@ -1865,7 +1867,7 @@
     const dropIds = [];
     const clearIds = [];
     for (const m of data) {
-      await deleteStorageFileByUrl(m.media_url);
+      for (const mediaUrl of mediaUrls(m)) await deleteStorageFileByUrl(mediaUrl);
       if (String(m.text || '').trim()) clearIds.push(m.id);
       else dropIds.push(m.id);
     }
@@ -1946,46 +1948,117 @@
     });
   }
 
-  function pickImage(file) {
-    if (!file || !/^image\//.test(file.type || '')) {
-      toast('Выберите изображение', 'error');
-      return;
-    }
-    const gif = (file.type || '') === 'image/gif';
-    if (gif && file.size > 8 * 1024 * 1024) {
-      toast('GIF больше 8 МБ', 'error');
-      return;
-    }
-    if (!gif && file.size > 20 * 1024 * 1024) {
-      toast('Картинка больше 20 МБ', 'error');
-      return;
-    }
-    clearImagePreview();
-    state.pendingImage = { file, url: URL.createObjectURL(file) };
+  const IMAGE_BATCH_MAX = 10;
+
+  function imagePreviewHtml() {
+    return (state.pendingImages || [])
+      .map(
+        (p, i) => `<div class="chat-preview-item">
+          <img src="${esc(p.url)}" alt="Фото ${i + 1}" />
+          <button class="chat-preview-x" type="button" data-preview-remove="${i}" aria-label="Убрать фото ${i + 1}" title="Убрать">
+            <i data-lucide="x"></i>
+          </button>
+        </div>`
+      )
+      .join('');
+  }
+
+  function syncImagePreview() {
     const box = $('#chat-preview');
-    const img = $('#chat-preview-img');
-    if (box && img) {
-      img.src = state.pendingImage.url;
-      box.hidden = false;
+    const list = $('#chat-preview-list');
+    if (box) box.hidden = !(state.pendingImages || []).length;
+    if (list) list.innerHTML = imagePreviewHtml();
+    icons();
+    autoGrowComposer();
+  }
+
+  // До 10 картинок за раз: скрепка (multiple), Ctrl+V и drag&drop.
+  function addImages(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    let added = 0;
+    let limitWarned = false;
+    for (const file of list) {
+      if (state.pendingImages.length >= IMAGE_BATCH_MAX) {
+        if (!limitWarned) {
+          toast(`Можно прикрепить не больше ${IMAGE_BATCH_MAX} фото`, 'error', 3200);
+          limitWarned = true;
+        }
+        break;
+      }
+      if (!file || !/^image\//.test(file.type || '')) {
+        toast('Можно выбрать только изображения', 'error', 2600);
+        continue;
+      }
+      const gif = (file.type || '') === 'image/gif';
+      if (gif && file.size > 8 * 1024 * 1024) {
+        toast('GIF больше 8 МБ', 'error');
+        continue;
+      }
+      if (!gif && file.size > 20 * 1024 * 1024) {
+        toast('Картинка больше 20 МБ', 'error');
+        continue;
+      }
+      state.pendingImages.push({ file, url: URL.createObjectURL(file) });
+      added += 1;
     }
+    if (!added) return;
+    syncImagePreview();
     $('#chat-input')?.focus();
   }
 
+  function removePendingImage(index) {
+    const item = state.pendingImages[index];
+    if (!item) return;
+    if (item.url) URL.revokeObjectURL(item.url);
+    state.pendingImages.splice(index, 1);
+    syncImagePreview();
+  }
+
   function clearImagePreview() {
-    const prev = state.pendingImage;
-    if (prev && prev.url) URL.revokeObjectURL(prev.url);
-    state.pendingImage = null;
-    const box = $('#chat-preview');
-    if (box) box.hidden = true;
-    const img = $('#chat-preview-img');
-    if (img) img.removeAttribute('src');
+    (state.pendingImages || []).forEach((p) => {
+      if (p && p.url) URL.revokeObjectURL(p.url);
+    });
+    state.pendingImages = [];
+    syncImagePreview();
+  }
+
+  // media_url хранит либо одну ссылку, либо JSON-массив ссылок (пачка фото).
+  function mediaUrls(m) {
+    const raw = String((m && m.media_url) || '').trim();
+    if (!raw) return [];
+    if (raw.charAt(0) === '[') {
+      try {
+        const list = JSON.parse(raw);
+        return Array.isArray(list) ? list.filter((u) => typeof u === 'string' && u) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+    return [raw];
   }
 
   function mediaHtml(m) {
     if (!m || !m.media_url) return '';
     const url = esc(m.media_url);
     if (m.media_type === 'image') {
-      return `<img src="${url}" alt="Картинка" loading="lazy" class="chat-media-img mt-1.5 max-h-60 w-full cursor-pointer rounded-xl object-cover" data-lightbox="${url}" />`;
+      const urls = mediaUrls(m);
+      if (!urls.length) return '';
+      // Одно фото — целиком, в естественных пропорциях, без кропа.
+      if (urls.length === 1) {
+        return `<img src="${esc(urls[0])}" alt="Фотография" loading="lazy" class="msg-photo" data-lightbox="${esc(urls[0])}" data-gallery-index="0" />`;
+      }
+      // Несколько фото — коллаж: 2 рядом, 3 (крупное сверху + два снизу), 4+ — сетка 2x2.
+      const shown = urls.slice(0, 4);
+      const hidden = urls.length - shown.length;
+      return `<div class="msg-gallery msg-gallery-${Math.min(urls.length, 4)}">${shown
+        .map(
+          (u, i) => `<button type="button" class="msg-shot" data-lightbox="${esc(u)}" data-gallery-index="${i}" aria-label="Открыть фото ${i + 1}">
+            <img src="${esc(u)}" alt="Фото ${i + 1}" loading="lazy" />
+            ${hidden && i === shown.length - 1 ? `<span class="msg-shot-more">+${hidden}</span>` : ''}
+          </button>`
+        )
+        .join('')}</div>`;
     }
     if (m.media_type === 'audio') {
       const bars = voiceBars(m.id)
@@ -2187,34 +2260,73 @@
     if (voiceWrap === wrap && voiceAudio) voiceAudio.playbackRate = next;
   }
 
-  function openLightbox(url) {
-    if (!url) return;
+  let lightboxGallery = [];
+  let lightboxIndex = 0;
+
+  function ensureLightbox() {
     let box = $('#lightbox');
-    if (!box) {
-      box = document.createElement('div');
-      box.id = 'lightbox';
-      box.className = 'lightbox';
-      box.innerHTML = `
-        <img alt="Просмотр изображения" />
-        <button class="lightbox-x" type="button" id="lightbox-close" aria-label="Закрыть">
-          <i data-lucide="x"></i>
-        </button>`;
-      document.body.appendChild(box);
-      icons();
-    }
+    if (box) return box;
+    box = document.createElement('div');
+    box.id = 'lightbox';
+    box.className = 'lightbox';
+    box.innerHTML = `
+      <span class="lightbox-counter" id="lightbox-counter"></span>
+      <img alt="Просмотр изображения" />
+      <button class="lightbox-nav prev" type="button" id="lightbox-prev" aria-label="Предыдущее фото" title="Назад">
+        <i data-lucide="chevron-left"></i>
+      </button>
+      <button class="lightbox-nav next" type="button" id="lightbox-next" aria-label="Следующее фото" title="Вперёд">
+        <i data-lucide="chevron-right"></i>
+      </button>
+      <button class="lightbox-x" type="button" id="lightbox-close" aria-label="Закрыть">
+        <i data-lucide="x"></i>
+      </button>`;
+    document.body.appendChild(box);
+    icons();
+    return box;
+  }
+
+  function paintLightbox() {
+    const box = $('#lightbox');
+    if (!box) return;
+    const total = lightboxGallery.length;
     const img = $('img', box);
-    if (img) img.src = url;
+    if (img) img.src = lightboxGallery[lightboxIndex] || '';
+    const counter = $('#lightbox-counter', box);
+    if (counter) counter.textContent = total > 1 ? `${lightboxIndex + 1} из ${total}` : '';
+    box.classList.toggle('has-many', total > 1);
+  }
+
+  // gallery — все фото сообщения, index — на какое нажали.
+  function openLightbox(url, gallery, index) {
+    const urls = Array.isArray(gallery) && gallery.length ? gallery.slice() : url ? [url] : [];
+    if (!urls.length) return;
+    const box = ensureLightbox();
+    lightboxGallery = urls;
+    const i = Number(index);
+    lightboxIndex = Number.isFinite(i) ? Math.max(0, Math.min(urls.length - 1, i)) : Math.max(0, urls.indexOf(url));
+    if (!Number.isFinite(lightboxIndex) || lightboxIndex < 0) lightboxIndex = 0;
+    paintLightbox();
     box.classList.add('open');
     document.body.classList.add('lightbox-open');
+  }
+
+  function stepLightbox(delta) {
+    if (lightboxGallery.length < 2) return;
+    lightboxIndex = (lightboxIndex + delta + lightboxGallery.length) % lightboxGallery.length;
+    paintLightbox();
   }
 
   function closeLightbox() {
     const box = $('#lightbox');
     if (!box || !box.classList.contains('open')) return;
     box.classList.remove('open');
+    box.classList.remove('has-many');
     document.body.classList.remove('lightbox-open');
     const img = $('img', box);
     if (img) img.removeAttribute('src');
+    lightboxGallery = [];
+    lightboxIndex = 0;
   }
 
   async function uploadChatMedia(blob, kind) {
@@ -2248,17 +2360,70 @@
     return data.publicUrl;
   }
 
-  async function sendPendingImage(pending, caption) {
-    let blob = pending.file;
-    // GIF прогонять через canvas нельзя: анимация умрёт, уходит оригинальный файл.
-    if ((pending.file.type || '') !== 'image/gif') {
+  // Загружает все выбранные фото и отправляет их одним сообщением-коллажем.
+  async function sendImageBatch(items, caption) {
+    const pen = myPenalty(['mute', 'ban']);
+    if (pen) {
+      toast(`Чат заблокирован до ${penaltyUntil(pen)}: ${pen.reason || 'без причины'}`, 'error', 3600);
+      return;
+    }
+    const body = String(caption || '').trim().slice(0, 600);
+    const nick = state.nick || 'Гость';
+    toast(items.length > 1 ? `Загружаем ${items.length} фото…` : 'Загружаем картинку…', 'info', 2600);
+
+    const urls = [];
+    for (const item of items) {
+      let blob = item.file;
+      // GIF прогонять через canvas нельзя: анимация умрёт, уходит оригинальный файл.
+      if ((item.file.type || '') !== 'image/gif') {
+        try {
+          blob = await compressImage(item.file);
+        } catch (err) {
+          console.warn('[chat image]', err);
+        }
+      }
+      if (DEMO) {
+        urls.push(URL.createObjectURL(blob));
+        continue;
+      }
       try {
-        blob = await compressImage(pending.file);
+        urls.push(await uploadChatMedia(blob, 'image'));
       } catch (err) {
-        console.warn('[chat image]', err);
+        console.error('[chat upload]', err);
+        toast(`Не удалось загрузить фото: ${err.message}`, 'error', 6000);
       }
     }
-    await sendMediaMessage(caption, blob, 'image');
+    if (!urls.length) return;
+
+    const payload = {
+      nick,
+      text: body,
+      source: 'web',
+      media_url: urls.length === 1 ? urls[0] : JSON.stringify(urls),
+      media_type: 'image',
+      ...replyFields(),
+    };
+
+    if (DEMO) {
+      const m = { id: `local-${Date.now()}`, ...payload, created_at: new Date().toISOString() };
+      state.messages.push(m);
+      appendMessage(m);
+      cancelReply();
+      return;
+    }
+
+    const { data, error } = await sb.from('messages').insert(payload).select().single();
+    if (error) {
+      console.error('[chat image insert]', error);
+      toast(`Не удалось отправить сообщение: ${error.message}`, 'error', 6000);
+      return;
+    }
+    cancelReply();
+    if (data && !state.messages.some((m) => m.id === data.id)) {
+      state.messages.push(data);
+      appendMessage(data);
+    }
+    sendChatPush(urls.length > 1 ? `📷 Фотографии (${urls.length})` : '📷 Фотография');
   }
 
   async function sendMediaMessage(text, blob, kind) {
@@ -4167,14 +4332,14 @@
       const input = $('#chat-input');
       if (!input) return;
       const val = input.value.trim();
-      const pending = state.pendingImage;
-      if (!val && !pending) return;
+      const pending = (state.pendingImages || []).slice();
+      if (!val && !pending.length) return;
       input.value = '';
       autoGrowComposer();
       hideMentions();
-      if (pending) {
+      if (pending.length) {
         clearImagePreview();
-        await sendPendingImage(pending, val);
+        await sendImageBatch(pending, val);
         return;
       }
       sendMessage(val);
@@ -4200,7 +4365,7 @@
       if (e.key === 'Escape') {
         if (mentionButtons().length) hideMentions();
         else if (state.replyTo) cancelReply();
-        else if (state.pendingImage) clearImagePreview();
+        else if (state.pendingImages.length) clearImagePreview();
         else return;
         e.preventDefault();
         return;
@@ -4217,15 +4382,16 @@
     $('#view')?.addEventListener('paste', (e) => {
       if (!e.target.closest || !e.target.closest('.chat-screen')) return;
       const items = (e.clipboardData && e.clipboardData.items) || [];
+      const files = [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         if (item.kind !== 'file' || !/^image\//.test(item.type || '')) continue;
         const file = item.getAsFile();
-        if (!file) continue;
-        e.preventDefault();
-        pickImage(file);
-        return;
+        if (file) files.push(file);
       }
+      if (!files.length) return;
+      e.preventDefault();
+      addImages(files);
     });
 
     // Drag & Drop изображения прямо в чат.
@@ -4261,22 +4427,18 @@
       e.preventDefault();
       dragDepth = 0;
       setDropLayer(false);
-      const files = (e.dataTransfer && e.dataTransfer.files) || [];
-      for (let i = 0; i < files.length; i++) {
-        if (/^image\//.test(files[i].type || '')) {
-          pickImage(files[i]);
-          return;
-        }
-      }
-      if (files.length) toast('Можно прикрепить только изображение', 'error', 3000);
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      const images = files.filter((f) => /^image\//.test(f.type || ''));
+      if (images.length) addImages(images);
+      else if (files.length) toast('Можно прикрепить только изображения', 'error', 3000);
     });
 
-    // Выбор картинки через скрепку
+    // Выбор картинок через скрепку (можно несколько сразу)
     $('#view')?.addEventListener('change', (e) => {
       if (e.target.id !== 'chat-file') return;
-      const file = e.target.files && e.target.files[0];
+      const files = e.target.files ? Array.from(e.target.files) : [];
       e.target.value = '';
-      if (file) pickImage(file);
+      if (files.length) addImages(files);
     });
 
     // Скрепка, микрофон, превью и панель записи
@@ -4299,8 +4461,9 @@
         startRecording();
         return;
       }
-      if (e.target.closest('#chat-preview-x')) {
-        clearImagePreview();
+      const removeShot = e.target.closest('[data-preview-remove]');
+      if (removeShot) {
+        removePendingImage(Number(removeShot.dataset.previewRemove));
         return;
       }
       if (e.target.closest('#rec-cancel')) {
@@ -4311,6 +4474,26 @@
     });
 
     bindMessageActions();
+
+    // Свайп по фото в полноэкранном просмотрщике (как в ВК).
+    if (document.body.dataset.lightboxSwipe !== '1') {
+      document.body.dataset.lightboxSwipe = '1';
+      let lbPress = null;
+      document.addEventListener('pointerdown', (e) => {
+        const box = $('#lightbox');
+        if (!box || !box.classList.contains('open')) return;
+        if (e.target.closest && e.target.closest('button')) return;
+        lbPress = { x: e.clientX, y: e.clientY };
+      });
+      document.addEventListener('pointerup', (e) => {
+        if (!lbPress) return;
+        const dx = e.clientX - lbPress.x;
+        const dy = e.clientY - lbPress.y;
+        lbPress = null;
+        if (Math.abs(dx) < 46 || Math.abs(dx) < Math.abs(dy)) return;
+        stepLightbox(dx < 0 ? 1 : -1);
+      });
+    }
 
     // Лайтбокс для картинок в чате
     // Если игрок отлистал ленту вверх — перестаём «приклеивать» её к низу.
@@ -4326,9 +4509,22 @@
     );
     document.addEventListener('click', (e) => {
       if (!e.target.closest('#chat-mentions') && !e.target.closest('[data-mention]')) hideMentions();
+      if (e.target.closest('#lightbox-prev')) {
+        stepLightbox(-1);
+        return;
+      }
+      if (e.target.closest('#lightbox-next')) {
+        stepLightbox(1);
+        return;
+      }
       const media = e.target.closest('[data-lightbox]');
       if (media) {
-        openLightbox(media.dataset.lightbox);
+        const holder = media.closest('.msg');
+        const msg = holder
+          ? (state.messages || []).find((x) => String(x.id) === String(holder.dataset.id))
+          : null;
+        const urls = msg && msg.media_type === 'image' ? mediaUrls(msg) : [media.dataset.lightbox];
+        openLightbox(media.dataset.lightbox, urls, Number(media.dataset.galleryIndex || 0));
         return;
       }
       const vPlay = e.target.closest('[data-voice-play]');
@@ -4350,6 +4546,12 @@
       if (e.target.closest('#lightbox-close') || e.target.id === 'lightbox') closeLightbox();
     });
     document.addEventListener('keydown', (e) => {
+      const lb = $('#lightbox');
+      if (lb && lb.classList.contains('open') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        stepLightbox(e.key === 'ArrowRight' ? 1 : -1);
+        return;
+      }
       const wave = e.target.closest && e.target.closest('[data-voice-wave]');
       if (wave && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
@@ -5270,7 +5472,7 @@
 
   function resetSession() {
     if (recording) cancelRecording({ quiet: true });
-    if (state.pendingImage) clearImagePreview();
+    if ((state.pendingImages || []).length) clearImagePreview();
     state.replyTo = null;
     hideMentions();
     stopVoice();
@@ -5334,7 +5536,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.3');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.4');
     });
 
     bindGlobal();
