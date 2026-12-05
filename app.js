@@ -617,15 +617,12 @@
     if (nickEl) nickEl.textContent = nick || 'Гость';
     const roleEl = $('#side-role');
     if (roleEl) roleEl.textContent = myRole() ? myRole().label : 'Участник';
-    // Кнопка админки только для ролей с правами: участник её не видит вообще.
+    // Пункт «Админка» видят только роли с правами: участник и гость — никогда.
     const allow = adminEntryAllowed();
-    const adminBtn = $('#admin-btn-desk');
-    if (adminBtn) adminBtn.hidden = !allow;
-    const adminBtnTop = $('#admin-btn');
-    if (adminBtnTop) {
-      adminBtnTop.hidden = !allow;
-      adminBtnTop.classList.toggle('hidden', !allow);
-    }
+    ['#admin-btn-desk', '#admin-tab'].forEach((sel) => {
+      const btn = $(sel);
+      if (btn) btn.hidden = !allow;
+    });
   }
 
   /* ---------- Высота шапки с учётом выреза (--hdr) ---------- */
@@ -1518,6 +1515,37 @@
     setTimeout(scrollChat, 120);
     setTimeout(scrollChat, 420);
     updateScrollDown();
+  }
+
+  // ---------- Экранная клавиатура ----------
+  // На телефоне нижний таб-бар убирается, а док ввода прижимается к клавиатуре.
+  function chatComposerFocused() {
+    const el = document.activeElement;
+    return !!(el && el.closest && el.closest('.chat-dock'));
+  }
+
+  function syncKeyboard() {
+    const vv = window.visualViewport;
+    const inset = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
+    const mobile = window.matchMedia('(max-width: 1023px)').matches;
+    const onChat = state.tab === 'chat' && !!$('.chat-screen');
+    const open = mobile && onChat && (chatComposerFocused() || inset > 120);
+    document.body.classList.toggle('kb-open', open);
+    document.body.style.setProperty('--kb-inset', open && inset ? `${inset}px` : '0px');
+    if (open) requestAnimationFrame(pinChatBottom);
+  }
+
+  function bindKeyboardWatcher() {
+    const vv = window.visualViewport;
+    if (vv) {
+      vv.addEventListener('resize', syncKeyboard);
+      vv.addEventListener('scroll', syncKeyboard);
+    }
+    window.addEventListener('resize', syncKeyboard);
+    window.addEventListener('orientationchange', syncKeyboard);
+    document.addEventListener('focusin', syncKeyboard);
+    document.addEventListener('focusout', () => setTimeout(syncKeyboard, 80));
+    document.addEventListener('visibilitychange', syncKeyboard);
   }
 
   function renderMessages() {
@@ -2911,6 +2939,7 @@
     updateUnreadBadge();
     updateOnline();
     updateSideProfile();
+    syncKeyboard();
   }
 
   function startTicker() {
@@ -3642,19 +3671,13 @@
       </div>`;
   }
 
-  // Админка рендерится в основную область экрана, как обычная вкладка.
+  // Админка — такая же вкладка, как «Клан» и «Инфо»: заголовок раздела и контент.
   function renderAdminTab() {
     const role = myRole();
     return `
-      <div class="page-in px-4 pt-4 pb-8">
+      <div class="page-in space-y-4 px-4 pt-4 pb-8">
         ${statusBanner()}
-        <div class="mb-3 flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <h2 class="section-title">Админ-панель</h2>
-            <p class="mt-0.5 text-[10.5px] text-slate-500">${role ? 'Роль: ' + esc(role.label) : 'Доступ не выдан'}</p>
-          </div>
-          <button class="btn-ghost" type="button" data-admin-back>← В главное меню</button>
-        </div>
+        ${sectionHead('Админ-панель', role ? 'Роль: ' + esc(role.label) : 'Доступ не выдан')}
         <div id="admin-body"></div>
       </div>`;
   }
@@ -4016,51 +4039,6 @@
     if (state.tab === 'info') render();
   }
 
-  function openAdmin() {
-    if (adminEntryAllowed()) {
-      switchTab('admin');
-      return;
-    }
-    openSheet({
-      title: 'Код доступа',
-      subtitle: 'Пароль нужен только для роли «Разраб». Остальные роли выдаются в базе — во вкладке «Состав».',
-      iconName: 'shield',
-      body: `
-        <form id="admin-login">
-          <label class="fld">
-            <span>Код доступа</span>
-            <input id="admin-pass" type="password" class="inp" required autocomplete="off" placeholder="••••••••" />
-          </label>
-          <button class="btn-primary" type="submit">Войти</button>
-          <button class="btn-ghost" type="button" data-close>Отмена</button>
-        </form>`,
-      onMount(sheet) {
-        const form = $('#admin-login', sheet);
-        const input = $('#admin-pass', sheet);
-        input.focus();
-        form.addEventListener('submit', (e) => {
-          e.preventDefault();
-          const role = roleByCode(input.value);
-          if (role) {
-            state.role = role;
-            localStorage.setItem('nl_role', role);
-            updateRoleBadge();
-            closeModal();
-            toast(`Роль: ${roleDef(role).label}`, 'success');
-            if (role === 'dev') grantDevRoleInDb();
-            openAdminPanel();
-            if (state.tab === 'chat') render();
-          } else {
-            form.classList.add('shake');
-            input.value = '';
-            toast('Неверный код доступа', 'error');
-            setTimeout(() => form.classList.remove('shake'), 450);
-          }
-        });
-      },
-    });
-  }
-
   function openAdminPanel() {
     if (!adminEntryAllowed()) {
       state.role = '';
@@ -4206,8 +4184,6 @@
     );
 
     $('#nick-btn')?.addEventListener('click', askNick);
-    $('#admin-btn')?.addEventListener('click', openAdmin);
-    $('#admin-btn-desk')?.addEventListener('click', openAdmin);
     $('#side-logout')?.addEventListener('click', logout);
 
     // Делегирование кликов внутри view
@@ -4251,10 +4227,6 @@
       if (guideLinkEl) {
         // Ссылка открывается в новой вкладке, аккордеон гайда не сворачиваем.
         e.stopPropagation();
-        return;
-      }
-      if (e.target.closest('[data-admin-back]')) {
-        switchTab('home');
         return;
       }
       const delMsg = e.target.closest('[data-msg-del]');
@@ -5536,12 +5508,13 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.4');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.7.5');
     });
 
     bindGlobal();
     bindVersionTaps();
     bindDevHold();
+    bindKeyboardWatcher();
     syncHeaderHeight();
     window.addEventListener('resize', syncHeaderHeight);
     window.addEventListener('orientationchange', syncHeaderHeight);

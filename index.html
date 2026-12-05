@@ -17,7 +17,7 @@
   <!-- Версия сборки. Держите в синхроне с APP_VERSION в config.js -->
   <script>
     (function () {
-      var VERSION = '1.7.4';
+      var VERSION = '1.7.5';
       var KEY = 'app_version';
       try {
         if (localStorage.getItem(KEY) === VERSION) return;
@@ -114,7 +114,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="style.css?v=1.7.4" />
+  <link rel="stylesheet" href="style.css?v=1.7.5" />
 </head>
 <body>
   <!-- ================= Вход по игровому нику ================= -->
@@ -153,7 +153,7 @@
           Уже заходили? Введите свой пароль.
         </p>
       </form>
-      <p class="app-version gate-version" data-app-version>v1.7.4</p>
+      <p class="app-version gate-version" data-app-version>v1.7.5</p>
     </div>
   </div>
 
@@ -191,16 +191,6 @@
           <span id="nick-label" class="truncate">Ник</span>
         </button>
 
-        <button
-          id="admin-btn"
-          type="button"
-          aria-label="Админ-панель"
-          hidden
-          class="-mr-1 p-1 opacity-25 transition hover:opacity-80"
-          title="Админ-панель"
-        >
-          <i data-lucide="shield" class="h-4 w-4"></i>
-        </button>
       </div>
     </header>
 
@@ -225,8 +215,8 @@
           <button class="side-btn" data-tab="info" type="button">
             <i data-lucide="book-open"></i><span>Инфо</span>
           </button>
-          <button id="admin-btn-desk" class="side-btn side-btn-admin" type="button" hidden>
-            <i data-lucide="shield"></i><span>Админ-панель</span>
+          <button id="admin-btn-desk" class="side-btn side-btn-admin" data-tab="admin" type="button" hidden>
+            <i data-lucide="shield"></i><span>Админка</span>
           </button>
         </nav>
 
@@ -262,6 +252,9 @@
         <button class="tab-btn" data-tab="info" type="button">
           <i data-lucide="book-open"></i><span>Инфо</span>
         </button>
+        <button class="tab-btn" id="admin-tab" data-tab="admin" type="button" hidden>
+          <i data-lucide="shield"></i><span>Админка</span>
+        </button>
       </div>
     </nav>
   </div>
@@ -272,7 +265,7 @@
       <div class="update-icon"><i data-lucide="refresh-cw"></i></div>
       <h2 id="update-title" class="update-title">Вышла новая версия портала</h2>
       <p class="update-sub">
-        Доступна версия <b id="update-new">v1.7.4</b> (у вас <b id="update-cur">v1.7.4</b>).
+        Доступна версия <b id="update-new">v1.7.5</b> (у вас <b id="update-cur">v1.7.5</b>).
         Нажмите кнопку ниже, чтобы загрузить обновление
       </p>
       <button id="update-btn" class="update-btn" type="button">Обновить сейчас</button>
@@ -288,7 +281,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
-  <script src="config.js?v=1.7.4"></script>
-  <script src="app.js?v=1.7.4"></script>
+  <script src="config.js?v=1.7.5"></script>
+  <script src="app.js?v=1.7.5"></script>
 </body>
 </html>
