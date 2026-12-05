@@ -486,3 +486,37 @@ insert into public.shop_items (name, color, price) values
   ('Охотник',     '#38bdf8', 1500),
   ('Титан',       '#94a3b8', 1000)
 on conflict (name) do nothing;
+
+-- =====================================================================
+-- Миграция 1.8.1: интерактивный опрос (видео-кружочки)
+-- Выполните этот блок в SQL Editor Supabase.
+-- =====================================================================
+
+create table if not exists public.poll_settings (
+  id         int primary key default 1 check (id = 1),
+  enabled    boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.poll_settings (id, enabled) values (1, true)
+on conflict (id) do nothing;
+
+create table if not exists public.poll_votes (
+  voter_nick text primary key,
+  option_key text not null check (option_key in ('yes', 'no', 'meh')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.poll_settings enable row level security;
+alter table public.poll_votes enable row level security;
+
+drop policy if exists "public read poll_settings"  on public.poll_settings;
+drop policy if exists "public write poll_settings" on public.poll_settings;
+create policy "public read poll_settings"  on public.poll_settings for select using (true);
+create policy "public write poll_settings" on public.poll_settings for all using (true) with check (true);
+
+drop policy if exists "public read poll_votes"  on public.poll_votes;
+drop policy if exists "public write poll_votes" on public.poll_votes;
+create policy "public read poll_votes"  on public.poll_votes for select using (true);
+create policy "public write poll_votes" on public.poll_votes for all using (true) with check (true);

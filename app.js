@@ -44,6 +44,9 @@
     shopItems: [],
     memberTags: [],
     coinsReady: false,
+    pollVotes: [],
+    pollEnabled: false,
+    pollLoaded: false,
     cw: [],
     promos: [],
     events: [],
@@ -424,7 +427,7 @@
         tableErrors.push(...applyResults(backgroundKeys, results));
         state.dbError = state.dbError || tableErrors[0] || '';
         mergeMessages((state.messages || []).slice().reverse());
-        await loadShopData();
+        await Promise.all([loadShopData(), loadPoll()]);
         renderAfterBackgroundLoad();
       })
       .catch((err) => console.warn('[supabase background]', err));
@@ -482,6 +485,211 @@
     } catch (e) {
       console.warn('[tags]', e);
     }
+  }
+
+  // Опрос: голоса в Supabase, один голос на ник с возможностью переголосовать.
+  const POLL_QUESTION = 'Добавляем видео-кружочки в чат как в Телеграме?';
+  const POLL_OPTIONS = [
+    { key: 'yes', label: '🔥 Да, хочу кружочки!', color: '#6366f1' },
+    { key: 'no', label: '👎 Нет, не нужны (хватит текста и фото)', color: '#f59e0b' },
+    { key: 'meh', label: '🤷‍♂️ Мне всё равно', color: '#38bdf8' },
+  ];
+
+  async function loadPoll() {
+    if (DEMO) {
+      state.pollLoaded = true;
+      state.pollEnabled = true;
+      return;
+    }
+    try {
+      const { data, error } = await sb.from('poll_settings').select('enabled').eq('id', 1).limit(1);
+      if (!error) {
+        state.pollLoaded = true;
+        state.pollEnabled = !(data && data[0]) || !!data[0].enabled;
+      }
+    } catch (e) {
+      console.warn('[poll settings]', e);
+    }
+    if (!state.pollLoaded) return;
+    try {
+      const { data, error } = await sb.from('poll_votes').select('voter_nick, option_key');
+      if (!error) state.pollVotes = data || [];
+    } catch (e) {
+      console.warn('[poll votes]', e);
+    }
+  }
+
+  function pollCounts() {
+    const byKey = { yes: 0, no: 0, meh: 0 };
+    (state.pollVotes || []).forEach((v) => {
+      if (byKey[v.option_key] !== undefined) byKey[v.option_key] += 1;
+    });
+    const total = byKey.yes + byKey.no + byKey.meh;
+    return { byKey, total };
+  }
+
+  function myPollVote() {
+    const nick = String(state.nick || '').trim().toLowerCase();
+    const row = (state.pollVotes || []).find((v) => String(v.voter_nick) === nick);
+    return row ? row.option_key : '';
+  }
+
+  function pollOptionsHtml() {
+    const { byKey, total } = pollCounts();
+    const mine = myPollVote();
+    return POLL_OPTIONS.map((opt) => {
+      const count = byKey[opt.key] || 0;
+      const pct = total ? Math.round((count / total) * 100) : 0;
+      return `<button class="poll-opt ${mine === opt.key ? 'is-mine' : ''}" type="button"
+                data-poll-vote="${opt.key}" style="--poll-color:${opt.color}"
+                aria-pressed="${mine === opt.key ? 'true' : 'false'}">
+        <span class="poll-opt-bar" style="width:${pct}%"></span>
+        <span class="poll-opt-label">${esc(opt.label)}</span>
+        <span class="poll-opt-pct">${pct}%</span>
+      </button>`;
+    }).join('');
+  }
+
+  function pollMetaText() {
+    const { total } = pollCounts();
+    return `${total} ${plural(total, 'голос', 'голоса', 'голосов')}`;
+  }
+
+  function homePollHtml() {
+    if (!state.pollLoaded || !state.pollEnabled) return '';
+    const mine = myPollVote();
+    return `<section class="poll-card" data-poll-slot="full">
+      <div class="poll-head">
+        <span class="poll-badge"><i data-lucide="vote"></i>Опрос</span>
+        <span class="poll-total">${pollMetaText()}</span>
+      </div>
+      <h3 class="poll-question">${esc(POLL_QUESTION)}</h3>
+      <div class="poll-options">${pollOptionsHtml()}</div>
+      <p class="poll-foot">${mine ? 'Ваш голос учтён — можно переголосовать в любой момент.' : 'Один голос на игрока, переголосовать можно в любой момент.'}</p>
+    </section>`;
+  }
+
+  function chatPollHtml() {
+    if (!state.pollLoaded || !state.pollEnabled) return '';
+    return `<details class="chat-poll" data-poll-slot="compact">
+      <summary class="chat-poll-summary">
+        <i data-lucide="vote" class="chat-poll-icon"></i>
+        <span class="chat-poll-title">Опрос: видео-кружочки?</span>
+        <span class="chat-poll-meta">${pollMetaText()}</span>
+        <i data-lucide="chevron-down" class="chat-poll-chev"></i>
+      </summary>
+      <div class="chat-poll-body">
+        <p class="poll-question">${esc(POLL_QUESTION)}</p>
+        <div class="poll-options">${pollOptionsHtml()}</div>
+      </div>
+    </details>`;
+  }
+
+  // Перерисовывает все плейсхолдеры опроса, не трогая ленту чата и поле ввода.
+  function paintPoll() {
+    $$('[data-poll-slot]').forEach((el) => {
+      const mode = el.dataset.pollSlot;
+      const wasOpen = el.tagName === 'DETAILS' && el.open;
+      const wrap = document.createElement('div');
+      wrap.innerHTML = mode === 'compact' ? chatPollHtml() : homePollHtml();
+      const fresh = wrap.firstElementChild;
+      if (!fresh) {
+        el.remove();
+        return;
+      }
+      if (wasOpen && fresh.tagName === 'DETAILS') fresh.open = true;
+      el.replaceWith(fresh);
+    });
+    icons();
+  }
+
+  async function votePoll(key) {
+    if (!POLL_OPTIONS.some((o) => o.key === key)) return;
+    const nick = String(state.nick || '').trim();
+    if (!nick) {
+      toast('Войдите в аккаунт, чтобы проголосовать', 'error');
+      return;
+    }
+    if (!state.pollLoaded || !state.pollEnabled) return;
+    const id = nick.toLowerCase();
+    if (DEMO) {
+      const row = (state.pollVotes || []).find((v) => String(v.voter_nick) === id);
+      if (row) row.option_key = key;
+      else state.pollVotes.push({ voter_nick: id, option_key: key });
+      paintPoll();
+      toast('Голос учтён', 'success');
+      return;
+    }
+    const { error } = await sb
+      .from('poll_votes')
+      .upsert({ voter_nick: id, option_key: key, updated_at: new Date().toISOString() }, { onConflict: 'voter_nick' });
+    if (error) {
+      toast(`Не удалось сохранить голос: ${error.message}`, 'error', 6200);
+      return;
+    }
+    const row = (state.pollVotes || []).find((v) => String(v.voter_nick) === id);
+    if (row) row.option_key = key;
+    else state.pollVotes.push({ voter_nick: id, option_key: key });
+    paintPoll();
+    toast('Голос учтён', 'success');
+  }
+
+  async function setPollEnabled(enabled) {
+    if (DEMO) {
+      state.pollEnabled = !!enabled;
+      paintPoll();
+      return true;
+    }
+    const { error } = await sb
+      .from('poll_settings')
+      .upsert({ id: 1, enabled: !!enabled, updated_at: new Date().toISOString() }, { onConflict: 'id' });
+    if (error) {
+      toast(`Не удалось переключить опрос: ${error.message}`, 'error', 6200);
+      return false;
+    }
+    state.pollEnabled = !!enabled;
+    paintPoll();
+    return true;
+  }
+
+  async function resetPollVotes() {
+    if (!window.confirm('Сбросить все голоса опроса?')) return false;
+    if (DEMO) {
+      state.pollVotes = [];
+      paintPoll();
+      return true;
+    }
+    const { error } = await sb.from('poll_votes').delete().neq('voter_nick', '');
+    if (error) {
+      toast(`Не удалось сбросить голоса: ${error.message}`, 'error', 6200);
+      return false;
+    }
+    state.pollVotes = [];
+    paintPoll();
+    return true;
+  }
+
+  function pollAdminBody() {
+    if (!state.pollLoaded) {
+      return `
+        <div class="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-amber-100/80">
+          Выполните SQL-блок опроса из <code>schema.sql</code> в Supabase, чтобы включить голосование.
+        </div>`;
+    }
+    const { total } = pollCounts();
+    return `
+      <div class="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <p class="text-[12px] font-semibold text-slate-100">Опрос на портале</p>
+        <p class="mt-1 text-[11px] leading-relaxed text-slate-500">${esc(POLL_QUESTION)}</p>
+        <label class="poll-admin-toggle">
+          <span class="min-w-0">Показывать голосование на сайте</span>
+          <input type="checkbox" data-poll-toggle ${state.pollEnabled ? 'checked' : ''} />
+        </label>
+        <div class="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
+          <span class="text-[11px] text-slate-400">Проголосовали: <b class="text-slate-200">${pollMetaText()}</b></span>
+          <button class="admin-chip danger" type="button" data-poll-reset>Сбросить голоса</button>
+        </div>
+      </div>`;
   }
 
   /* ============================================================
@@ -837,6 +1045,7 @@
     return `
       <div class="page-in space-y-4 px-4 pt-4">
         ${statusBanner()}
+        ${homePollHtml()}
         ${eventCard(ev)}
 
         <section>
@@ -1429,21 +1638,6 @@
     window.addEventListener('resize', closeMsgMenu);
   }
 
-  /* ---------- Плашка опроса под заголовком чата ---------- */
-  function surveyUrl() {
-    const raw = String((CFG && CFG.SURVEY_URL) || '').trim();
-    return /^https?:\/\//i.test(raw) ? raw : '';
-  }
-
-  function surveyBar() {
-    const url = surveyUrl();
-    return `
-      <a class="survey-bar" href="${esc(url || '#')}"${url ? ' target="_blank" rel="noopener noreferrer"' : ' data-survey-missing'} data-survey>
-        <span class="survey-bar-text">Есть минутка? Помогите улучшить портал</span>
-        <span class="survey-bar-btn">Опрос</span>
-      </a>`;
-  }
-
   function renderChat() {
     const pen = myPenalty(['mute', 'ban']);
     const muted = !!pen;
@@ -1464,7 +1658,7 @@
           </p>
         </div>
 
-        ${surveyBar()}
+        ${chatPollHtml()}
 
         <div class="chat-feed">
           <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5"></div>
@@ -3490,6 +3684,7 @@
     ['punishments', 'Наказания'],
     ['members', 'Состав'],
     ['shop', 'Магазин'],
+    ['poll', 'Опрос'],
     ['guides', 'Гайды'],
     ['rules', 'Правила'],
     ['chat', 'Чат'],
@@ -3502,7 +3697,7 @@
   function sectionAllowed(key) {
     if (key === 'chat') return canCap('chatmod');
     if (key === 'dev') return can('dev');
-    if (key === 'shop') return can('members') || can('dev');
+    if (key === 'shop' || key === 'poll') return can('members') || can('dev');
     return can(key);
   }
 
@@ -4044,6 +4239,7 @@
     else if (state.adminSection === 'members') body = membersAdminBody();
     else if (state.adminSection === 'chat') body = chatAdminBody();
     else if (state.adminSection === 'shop') body = shopAdminBody();
+    else if (state.adminSection === 'poll') body = pollAdminBody();
     else if (state.adminSection === 'dev') body = devAdminBody();
     else body = `${adminRows(state.adminSection)}${adminForm(state.adminSection)}`;
 
@@ -4214,6 +4410,22 @@
         if (await saveShopItem(b.dataset.shopSave)) renderAdminBody(body);
       })
     );
+
+    const pollToggle = $('[data-poll-toggle]', body);
+    if (pollToggle) {
+      pollToggle.addEventListener('change', async () => {
+        const ok = await setPollEnabled(pollToggle.checked);
+        toast(ok ? (pollToggle.checked ? 'Голосование показано' : 'Голосование скрыто') : 'Не удалось переключить опрос',
+          ok ? 'success' : 'error');
+        renderAdminBody(body);
+      });
+    }
+    $('[data-poll-reset]', body)?.addEventListener('click', async () => {
+      if (await resetPollVotes()) {
+        toast('Голоса сброшены', 'success');
+        renderAdminBody(body);
+      }
+    });
 
     $$('[data-msg-del]', body).forEach((b) =>
       b.addEventListener('click', async () => {
@@ -4569,14 +4781,14 @@
         openProfile(profileEl.dataset.profile);
         return;
       }
+      const pollVote = e.target.closest('[data-poll-vote]');
+      if (pollVote) {
+        votePoll(pollVote.dataset.pollVote);
+        return;
+      }
       const shopBuy = e.target.closest('[data-buy-tag]');
       if (shopBuy) {
         toggleShopTag(shopBuy.dataset.buyTag);
-        return;
-      }
-      if (e.target.closest('[data-survey-missing]')) {
-        e.preventDefault();
-        toast('Ссылка на опрос скоро появится', 'info');
         return;
       }
       if (e.target.closest('[data-info-version]')) {
@@ -5906,7 +6118,7 @@
     });
     updateRoleBadge();
     $$('[data-app-version]').forEach((el) => {
-      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.8.0');
+      el.textContent = 'v' + ((window.CONFIG && window.CONFIG.APP_VERSION) || '1.8.1');
     });
 
     bindGlobal();
