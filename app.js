@@ -1686,6 +1686,7 @@
           <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5"></div>
           <button id="chat-scroll-down" class="chat-scroll-down" type="button" aria-label="К последним сообщениям" title="Вниз" hidden>
             <i data-lucide="arrow-down"></i>
+            <span id="chat-scroll-badge" class="chat-scroll-badge" hidden>0</span>
           </button>
         </div>
 
@@ -1767,8 +1768,32 @@
       </div>`;
   }
 
-  // Держим ли ленту «приклеенной» к низу (пользователь не отлистал вверх).
+  // Умный скролл как в Telegram: держим низ только когда игрок читает низ,
+  // а на истории не дёргаем ленту и копим счётчик новых сообщений.
   let chatPinned = true;
+  let chatNewCount = 0;
+  let chatPinOnce = true;
+  const CHAT_BOTTOM_GAP = 120;
+
+  function isChatNearBottom(box) {
+    if (!box) return true;
+    return box.scrollHeight - box.scrollTop - box.clientHeight < CHAT_BOTTOM_GAP;
+  }
+
+  function setChatNewCount(n) {
+    chatNewCount = Math.max(0, Number(n) || 0);
+    const badge = $('#chat-scroll-badge');
+    if (!badge) return;
+    badge.hidden = !chatNewCount;
+    badge.textContent = chatNewCount > 9 ? '9+' : String(chatNewCount);
+    const btn = $('#chat-scroll-down');
+    if (btn) {
+      btn.setAttribute(
+        'aria-label',
+        chatNewCount ? `Вниз, новых сообщений: ${chatNewCount}` : 'К последним сообщениям'
+      );
+    }
+  }
 
   function updateScrollDown() {
     const box = $('#chat-scroll');
@@ -1776,9 +1801,12 @@
     if (!btn) return;
     if (!box) {
       btn.hidden = true;
+      setChatNewCount(0);
       return;
     }
-    btn.hidden = box.scrollHeight - box.scrollTop - box.clientHeight <= 160;
+    const near = isChatNearBottom(box);
+    btn.hidden = near;
+    if (near) setChatNewCount(0);
   }
 
   function scrollChat() {
@@ -1791,14 +1819,28 @@
     box.style.scrollBehavior = prev;
   }
 
-  // Чат всегда открывается внизу: после первого рендера и после отрисовки плееров.
+  // Низ нужен только при открытии чата, своей отправке и кнопке «Вниз».
   function pinChatBottom() {
     chatPinned = true;
+    setChatNewCount(0);
     scrollChat();
     requestAnimationFrame(scrollChat);
     // Плееры и ленивые картинки меняют высоту ленты — добиваем низ после отрисовки.
     setTimeout(scrollChat, 120);
     setTimeout(scrollChat, 420);
+    updateScrollDown();
+  }
+
+  // Полный перерендер ленты: на истории сохраняем позицию чтения.
+  function restoreChatScroll(box, prevTop, wasNear) {
+    if (!box) return;
+    if (wasNear) {
+      chatPinned = true;
+      scrollChat();
+      setChatNewCount(0);
+    } else {
+      box.scrollTop = prevTop;
+    }
     updateScrollDown();
   }
 
@@ -1836,6 +1878,8 @@
   function renderMessages() {
     const box = $('#chat-scroll');
     if (!box) return;
+    const prevTop = box.scrollTop;
+    const wasNear = isChatNearBottom(box);
     const list = visibleMessages();
     box.innerHTML = list.length
       ? list.map((m, i, arr) => messageEl(m, i > 0 ? arr[i - 1] : null)).join('')
@@ -1846,7 +1890,7 @@
     icons();
     bindChatImages();
     bindCirclePlayers();
-    updateScrollDown();
+    restoreChatScroll(box, prevTop, wasNear);
   }
 
   // Скриншоты догружаются позже и «толкают» ленту — держим низ, если игрок был внизу.
@@ -2042,16 +2086,26 @@
     const box = $('#chat-scroll');
     if (!box) return;
     if ((isTestMsg(m) ? 'test' : 'general') !== activeChat()) return;
+    const own = !!state.nick && String(m.nick || '').toLowerCase() === String(state.nick).toLowerCase();
+    const near = isChatNearBottom(box);
     const empty = $('.border-dashed', box);
     if (empty) box.innerHTML = '';
     const idx = (state.messages || []).findIndex((x) => String(x.id) === String(m.id));
     const prev = idx > 0 ? state.messages[idx - 1] : null;
+    // Вставка идёт в конец: существующая история не сдвигается, scrollTop сохраняется.
     box.insertAdjacentHTML('beforeend', messageEl(m, prev));
     icons();
     bindChatImages();
     bindCirclePlayers();
-    scrollChat();
-    markChatRead();
+    if (own || near) {
+      chatPinned = true;
+      setChatNewCount(0);
+      scrollChat();
+      markChatRead();
+    } else {
+      // Игрок читает историю — не дёргаем ленту, только копим счётчик.
+      setChatNewCount(chatNewCount + 1);
+    }
     updateScrollDown();
   }
 
@@ -4176,7 +4230,12 @@
 
     if (state.tab === 'home' && !ban) renderCountdown();
     if (state.tab === 'chat' && !ban) {
-      pinChatBottom();
+      if (chatPinOnce) {
+        chatPinOnce = false;
+        pinChatBottom();
+      } else {
+        updateScrollDown();
+      }
       markChatRead();
     }
     updateUnreadBadge();
@@ -4202,6 +4261,7 @@
   function switchTab(tab, sub) {
     if (!VIEWS[tab]) return;
     if (tab === 'admin' && !adminEntryAllowed()) return;
+    if (tab === 'chat' && state.tab !== 'chat') chatPinOnce = true;
     state.tab = tab;
     if (sub) state.clanTab = sub;
     persistUi();
@@ -6320,6 +6380,7 @@
           state.chat = room;
           state.replyTo = null;
           state.pendingImages = [];
+          chatPinOnce = true;
           render();
         }
         return;
@@ -6330,8 +6391,11 @@
       }
       if (e.target.closest('#chat-scroll-down')) {
         chatPinned = true;
+        setChatNewCount(0);
         const box = $('#chat-scroll');
         if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+        markChatRead();
+        updateScrollDown();
         return;
       }
       if (e.target.closest('#chat-reply-x')) {
@@ -6388,7 +6452,11 @@
       (e) => {
         const box = e.target;
         if (!box || box.id !== 'chat-scroll') return;
-        chatPinned = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+        chatPinned = isChatNearBottom(box);
+        if (chatPinned) {
+          setChatNewCount(0);
+          markChatRead();
+        }
         updateScrollDown();
       },
       true

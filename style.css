@@ -597,6 +597,27 @@ body::before {
 .chat-scroll-down[hidden] {
   display: none !important;
 }
+.chat-scroll-badge {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  transform: translateX(-50%);
+  border: 2px solid #0b1220;
+  border-radius: 999px;
+  background: #7c3aed;
+  color: #f5f3ff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 4px 12px -4px rgba(124, 58, 237, 0.9);
+}
+.chat-scroll-badge[hidden] {
+  display: none !important;
+}
 .chat-scroll-down svg {
   width: 18px;
   height: 18px;
@@ -1348,6 +1369,55 @@ body.lightbox-open {
   border: 1px solid var(--line);
   border-radius: 0.95rem;
   background: rgba(30, 41, 59, 0.35);
+  transition: opacity 0.2s ease, border-color 0.2s ease;
+}
+.member-row.offline {
+  opacity: 0.55;
+}
+.member-row.offline:hover {
+  opacity: 0.8;
+}
+.member-row.is-online {
+  border-color: rgba(35, 165, 90, 0.18);
+}
+
+/* Discord-подобные секции ролей */
+.member-group + .member-group {
+  margin-top: 18px;
+}
+.member-group-title {
+  display: flex;
+  align-items: center;
+  margin: 0 0 8px 2px;
+  color: #7c8aa3;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.member-group-count {
+  color: #4f5d73;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.member-avatar {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.presence-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 2px solid #0b1220;
+  border-radius: 50%;
+  background: #80848e;
+}
+.presence-dot.online {
+  background: #23a55a;
 }
 .avatar {
   display: grid;
