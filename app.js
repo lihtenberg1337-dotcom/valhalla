@@ -1034,26 +1034,12 @@
   }
 
   function promoCard(p) {
-    const dead = String(p.status || '').toLowerCase() !== 'active' ||
-      (p.expires_at && new Date(p.expires_at).getTime() < Date.now());
+    const code = String(p.code || '');
     return `
-      <article class="promo ${dead ? 'dead' : ''}">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <p class="promo-code">${esc(p.code)}</p>
-            <p class="mt-1 text-[12px] leading-snug text-slate-300">${esc(p.reward || 'Награда уточняется')}</p>
-          </div>
-          <span class="badge ${dead ? 'role-member' : 'badge-gold'}">${dead ? 'неактивен' : 'активен'}</span>
-        </div>
-        ${
-          p.expires_at
-            ? `<p class="mt-2 inline-flex items-center gap-1 text-[10.5px] text-slate-500">
-                 <i data-lucide="hourglass" class="h-3 w-3"></i>до ${esc(dateShort(p.expires_at))} ${esc(timeHM(p.expires_at))}
-               </p>`
-            : ''
-        }
-        <button class="btn-copy" type="button" data-copy="${esc(p.code)}" ${dead ? 'disabled' : ''}>
-          <i data-lucide="copy" class="h-4 w-4"></i>${dead ? 'Недоступен' : 'Скопировать'}
+      <article class="promo">
+        <p class="promo-code">${esc(code)}</p>
+        <button class="btn-copy" type="button" data-copy="${esc(code)}" aria-label="Копировать ${esc(code)}">
+          <i data-lucide="copy" class="h-4 w-4"></i><span>Копировать</span>
         </button>
       </article>`;
   }
@@ -1062,11 +1048,6 @@
     const ev = nextEvent();
     state.nextEventTs = ev ? ev.ts : 0;
 
-    const active = (state.promos || []).filter((p) => {
-      const expired = p.expires_at && new Date(p.expires_at).getTime() < Date.now();
-      return String(p.status || '').toLowerCase() === 'active' && !expired;
-    });
-
     return `
       <div class="page-in space-y-4 px-4 pt-4">
         ${statusBanner()}
@@ -1074,11 +1055,11 @@
         ${eventCard(ev)}
 
         <section>
-          ${sectionHead('Промокоды', active.length ? `${active.length} активных` : '')}
-          <div class="space-y-2.5">
+          ${sectionHead('Промокоды', (state.promos || []).length ? `${(state.promos || []).length} ${plural((state.promos || []).length, 'код', 'кода', 'кодов')}` : '')}
+          <div class="space-y-2">
             ${
               (state.promos || []).length
-                ? state.promos.map(promoCard).join('')
+                ? (state.promos || []).map(promoCard).join('')
                 : emptyState('Промокодов пока нет', 'ticket')
             }
           </div>
@@ -3890,7 +3871,7 @@
 
   function adminRows(section) {
     const settings = {
-      promocodes: { key: 'promos', main: (p) => p.code, sub: (p) => p.reward, table: 'promocodes' },
+      promocodes: { key: 'promos', main: (p) => p.code, sub: () => '', table: 'promocodes' },
       cw_roster: {
         key: 'cw',
         main: (r) => r.member_nick,
@@ -3912,7 +3893,7 @@
         <div class="admin-row">
           <div class="min-w-0">
             <p class="truncate text-[12px] font-semibold text-slate-100">${esc(settings.main(it) || '—')}</p>
-            <p class="truncate text-[10.5px] text-slate-500">${esc(settings.sub(it) || '')}</p>
+            ${settings.sub(it) ? `<p class="truncate text-[10.5px] text-slate-500">${esc(settings.sub(it))}</p>` : ''}
           </div>
           <button class="icon-btn danger" type="button" title="Удалить"
                   data-del-table="${esc(settings.table)}" data-del-id="${esc(it.id)}"
@@ -3935,12 +3916,7 @@
     const forms = {
       promocodes: {
         fields: `
-          <label class="fld col-span-2"><span>Код</span><input name="code" class="inp" required maxlength="32" placeholder="NOVA2026" /></label>
-          <label class="fld col-span-2"><span>Награда</span><input name="reward" class="inp" required placeholder="1 500 алмазов" /></label>
-          <label class="fld"><span>Статус</span>
-            <select name="status" class="inp"><option value="active">Активен</option><option value="expired">Неактивен</option></select>
-          </label>
-          <label class="fld"><span>Истекает</span><input name="expires_at" type="datetime-local" class="inp" /></label>`,
+          <label class="fld col-span-2"><span>Промокод</span><input name="code" class="inp" required maxlength="32" placeholder="NOVA2026" autocomplete="off" /></label>`,
         submit: 'Добавить промокод',
       },
       cw_roster: {
@@ -4670,7 +4646,6 @@
   }
 
   function normalizePayload(section, data) {
-    if (section === 'promocodes' && data.expires_at) data.expires_at = new Date(data.expires_at).toISOString();
     if (section === 'events' && data.starts_at) data.starts_at = new Date(data.starts_at).toISOString();
     if (section === 'cw_roster') {
       data.position = nums(data.position) || 1;
@@ -5158,7 +5133,7 @@
   /* ============================================================
    * 13. Копирование
    * ============================================================ */
-  async function copyText(text) {
+  async function copyText(text, silent) {
     try {
       if (navigator.clipboard && window.isSecureContext) {
         await navigator.clipboard.writeText(text);
@@ -5172,11 +5147,31 @@
         document.execCommand('copy');
         ta.remove();
       }
-      toast(`«${text}» скопирован`, 'success');
+      if (!silent) toast(`«${text}» скопирован`, 'success');
+      return true;
     } catch (err) {
       console.warn(err);
       toast('Браузер не разрешил копирование', 'error');
+      return false;
     }
+  }
+
+  // Кнопка «Копировать» у промокода: код в буфер, текст на пару секунд — «Скопировано ✓».
+  async function copyPromoCode(btn) {
+    const ok = await copyText(btn.dataset.copy, true);
+    if (!ok) return;
+    const label = btn.querySelector('span');
+    if (!label) return;
+    btn.classList.add('copied');
+    label.textContent = 'Скопировано ✓';
+    if (btn.copyTimer) clearTimeout(btn.copyTimer);
+    btn.copyTimer = setTimeout(() => {
+      if (btn.isConnected) {
+        btn.classList.remove('copied');
+        label.textContent = 'Копировать';
+      }
+      btn.copyTimer = null;
+    }, 1800);
   }
 
   /* ============================================================
@@ -5282,7 +5277,7 @@
       }
       const copyBtn = e.target.closest('[data-copy]');
       if (copyBtn) {
-        copyText(copyBtn.dataset.copy);
+        copyPromoCode(copyBtn);
         return;
       }
       const goto = e.target.closest('[data-goto]');

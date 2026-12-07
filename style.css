@@ -303,12 +303,16 @@ body::before {
 .promo {
   position: relative;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   border: 1px solid rgba(245, 199, 106, 0.22);
-  border-radius: 1.1rem;
+  border-radius: 0.9rem;
   background:
-    radial-gradient(220px 120px at 100% 0%, rgba(245, 199, 106, 0.16), transparent 70%),
+    radial-gradient(220px 120px at 100% 0%, rgba(245, 199, 106, 0.14), transparent 70%),
     linear-gradient(160deg, rgba(30, 41, 59, 0.5), rgba(15, 23, 42, 0.9));
-  padding: 14px;
+  padding: 11px 12px;
 }
 .promo::after {
   content: '';
@@ -319,43 +323,45 @@ body::before {
   background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.07) 45%, transparent 60%);
 }
 .promo-code {
+  min-width: 0;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: #f5c76a;
   word-break: break-all;
 }
-.promo.dead {
-  opacity: 0.55;
-  filter: saturate(0.4);
-}
 
 .btn-copy {
-  display: flex;
-  width: 100%;
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  margin-top: 12px;
-  padding: 10px;
+  padding: 8px 12px;
   border: 0;
-  border-radius: 0.8rem;
+  border-radius: 0.7rem;
   background: linear-gradient(180deg, #f7d288, #e8b455);
   color: #241a05;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.12s ease, filter 0.15s ease;
+  transition: transform 0.12s ease, background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
 }
 .btn-copy:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
-.btn-copy:disabled {
-  background: rgba(148, 163, 184, 0.15);
-  color: #64748b;
-  cursor: not-allowed;
+.btn-copy.copied {
+  background: linear-gradient(180deg, #6ee7b7, #10b981);
+  color: #04231a;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45), 0 6px 16px -8px rgba(16, 185, 129, 0.9);
+}
+.btn-copy.copied .lucide {
+  opacity: 0;
+  width: 0;
 }
 
 /* ---------- Quick links ---------- */
