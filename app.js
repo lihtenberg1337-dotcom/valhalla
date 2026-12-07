@@ -2967,6 +2967,107 @@
     return '';
   }
 
+  // Сколько у устройства камер: кнопку переворота показываем только если их 2+.
+  async function circleCameraCount() {
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      return list.filter((d) => d.kind === 'videoinput').length;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  // Фронтальная — по умолчанию; задняя — exact environment с откатом на обычный.
+  async function circleVideoStream(facing) {
+    const ideal = {
+      width: { ideal: CIRCLE_SIZE },
+      height: { ideal: CIRCLE_SIZE },
+      frameRate: { ideal: 24, max: 30 },
+    };
+    const variants =
+      facing === 'environment'
+        ? [{ facingMode: { exact: 'environment' }, ...ideal }, { facingMode: 'environment', ...ideal }]
+        : [{ facingMode: 'user', ...ideal }];
+    let lastErr = null;
+    for (const video of variants) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: false, video });
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('камера недоступна');
+  }
+
+  function paintCircleFacing(r) {
+    const user = !r || r.facing === 'user';
+    const frame = $('.circle-rec-frame');
+    if (frame) frame.classList.toggle('mirrored', user);
+    const preview = $('#circle-preview');
+    if (preview) preview.classList.toggle('mirrored', user);
+    const btn = $('#circle-flip');
+    if (btn) {
+      btn.title = user ? 'Переключить на основную камеру' : 'Переключить на фронтальную камеру';
+      btn.setAttribute('aria-label', btn.title);
+    }
+  }
+
+  // Меняем камеру прямо во время записи: MediaRecorder читает canvas,
+  // поэтому достаточно подменить источник картинки, запись не прерывается.
+  async function flipCircleCamera(r) {
+    if (!r || r.done || r.switching) return;
+    r.switching = true;
+    const btn = $('#circle-flip');
+    if (btn) btn.classList.add('busy');
+    const next = r.facing === 'user' ? 'environment' : 'user';
+    try {
+      const nextStream = await circleVideoStream(next);
+      if (circleRec !== r || r.done) {
+        nextStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      // Останавливаем только старое видео: аудиодорожка записи остаётся той же.
+      if (r.videoStream) r.videoStream.getVideoTracks().forEach((t) => t.stop());
+      else if (r.stream) r.stream.getVideoTracks().forEach((t) => t.stop());
+
+      const source = document.createElement('video');
+      source.muted = true;
+      source.playsInline = true;
+      source.srcObject = nextStream;
+      try {
+        await source.play();
+      } catch (e) {
+        /* кадр появится в цикле отрисовки */
+      }
+      if (circleRec !== r || r.done) {
+        nextStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const oldSource = r.source;
+      r.videoStream = nextStream;
+      r.source = source;
+      r.facing = next;
+      if (oldSource) {
+        oldSource.pause();
+        oldSource.srcObject = null;
+      }
+      const preview = $('#circle-preview');
+      if (preview) {
+        preview.srcObject = nextStream;
+        preview.play().catch(() => {});
+      }
+      paintCircleFacing(r);
+      toast(next === 'user' ? 'Фронтальная камера' : 'Основная камера', 'info', 1600);
+    } catch (err) {
+      console.warn('[circle flip]', err);
+      toast('Не удалось переключить камеру', 'error', 2800);
+    } finally {
+      r.switching = false;
+      if (btn) btn.classList.remove('busy');
+    }
+  }
+
   function ensureCircleUi() {
     let box = $('#circle-rec');
     if (box) return box;
@@ -2983,6 +3084,9 @@
         <p class="circle-rec-hint">До 20 секунд. В ленте кружок играет без звука — звук включается тапом.</p>
         <div class="circle-rec-actions">
           <button class="circle-rec-btn" type="button" id="circle-cancel"><i data-lucide="x"></i>Отмена</button>
+          <button class="circle-rec-flip" type="button" id="circle-flip" aria-label="Сменить камеру" title="Сменить камеру" hidden>
+            <i data-lucide="refresh-cw"></i>
+          </button>
           <button class="circle-rec-btn send" type="button" id="circle-send"><i data-lucide="send-horizontal"></i>Отправить</button>
         </div>
       </div>`;
@@ -2990,6 +3094,7 @@
     box.addEventListener('click', (e) => {
       if (e.target.closest('#circle-cancel')) finishCircle(false);
       else if (e.target.closest('#circle-send')) finishCircle(true);
+      else if (e.target.closest('#circle-flip')) flipCircleCamera(circleRec);
     });
     document.body.appendChild(box);
     icons();
@@ -3014,6 +3119,11 @@
       r.timer = 0;
     }
     if (r.stream) r.stream.getTracks().forEach((t) => t.stop());
+    if (r.videoStream) r.videoStream.getTracks().forEach((t) => t.stop());
+    if (r.source) {
+      r.source.pause();
+      r.source.srcObject = null;
+    }
     const preview = $('#circle-preview');
     if (preview) preview.srcObject = null;
   }
@@ -3081,6 +3191,8 @@
       preview.srcObject = stream;
       preview.play().catch(() => {});
     }
+    const flipBtn = $('#circle-flip', box);
+    if (flipBtn) flipBtn.hidden = (await circleCameraCount()) < 2;
 
     const canvas = document.createElement('canvas');
     canvas.width = CIRCLE_SIZE;
@@ -3098,6 +3210,10 @@
 
     const r = {
       stream,
+      videoStream: null,
+      source,
+      facing: 'user',
+      switching: false,
       recorder: null,
       chunks: [],
       started: Date.now(),
@@ -3107,17 +3223,24 @@
       done: false,
     };
     circleRec = r;
+    paintCircleFacing(r);
 
-    // Квадрат 480x480 по центру кадра, зеркально, как у фронтальной камеры.
+    // Квадрат 480x480 по центру кадра. Фронтальную камеру зеркалим,
+    // основную — нет, чтобы текст в кадре читался нормально.
     const draw = () => {
       if (circleRec !== r) return;
-      const vw = source.videoWidth || CIRCLE_SIZE;
-      const vh = source.videoHeight || CIRCLE_SIZE;
+      const src = r.source;
+      const vw = (src && src.videoWidth) || CIRCLE_SIZE;
+      const vh = (src && src.videoHeight) || CIRCLE_SIZE;
       const side = Math.min(vw, vh) || CIRCLE_SIZE;
       ctx.save();
-      ctx.translate(CIRCLE_SIZE, 0);
-      ctx.scale(-1, 1);
-      ctx.drawImage(source, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, CIRCLE_SIZE, CIRCLE_SIZE);
+      if (r.facing === 'user') {
+        ctx.translate(CIRCLE_SIZE, 0);
+        ctx.scale(-1, 1);
+      }
+      if (src && src.readyState >= 2) {
+        ctx.drawImage(src, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, CIRCLE_SIZE, CIRCLE_SIZE);
+      }
       ctx.restore();
       r.raf = requestAnimationFrame(draw);
     };
