@@ -32,6 +32,7 @@
     tab: 'home',
     clanTab: 'members',
     chat: 'general',
+    chatMode: localStorage.getItem('nl_chat_mode') === 'cam' ? 'cam' : 'mic',
     search: '',
     guideCat: 'all',
     nick: (localStorage.getItem('nl_nick') || '').trim(),
@@ -1659,14 +1660,14 @@
             <button class="composer-icon" type="button" data-chat-attach aria-label="Прикрепить картинку" title="Картинка" ${muted ? 'disabled' : ''}>
               <i data-lucide="paperclip"></i>
             </button>
-            <button class="composer-icon" type="button" data-chat-circle aria-label="Видеосообщение (кружок)" title="Кружок" ${muted ? 'disabled' : ''}>
-              <i data-lucide="video"></i>
-            </button>
             <textarea id="chat-input" class="chat-input" rows="1"
                       placeholder="${muted ? 'Отправка сообщений заблокирована' : 'Сообщение...'}"
                       maxlength="600" enterkeyhint="send" aria-label="Сообщение" ${muted ? 'disabled' : ''}></textarea>
-            <button class="composer-icon" type="button" data-chat-mic aria-label="Голосовое сообщение" title="Голосовое" ${muted ? 'disabled' : ''}>
-              <i data-lucide="mic"></i>
+            <button class="composer-icon chat-mode" type="button" id="chat-mode"
+                    aria-label="${state.chatMode === 'cam' ? 'Записать кружок: зажмите кнопку' : 'Записать голосовое: зажмите кнопку'}"
+                    title="${state.chatMode === 'cam' ? 'Кружок · тап — микрофон, удержание — запись' : 'Голосовое · тап — камера, удержание — запись'}"
+                    ${muted ? 'disabled' : ''}>
+              <i data-lucide="${state.chatMode === 'cam' ? 'video' : 'mic'}"></i>
             </button>
             <button class="send-btn" type="submit" aria-label="Отправить" ${muted ? 'disabled' : ''}>
               <i data-lucide="${muted ? 'lock' : 'send-horizontal'}"></i>
@@ -1951,6 +1952,8 @@
     const max = line * 5;
     input.style.height = Math.min(input.scrollHeight, max) + 'px';
     input.style.overflowY = input.scrollHeight > max + 1 ? 'auto' : 'hidden';
+    const form = $('#chat-form');
+    if (form) form.classList.toggle('has-text', !!input.value.trim());
   }
 
   function insertMention(nick) {
@@ -2819,6 +2822,10 @@
     }
     const r = { recorder, stream, chunks: [], timer: null, started: Date.now(), cancelled: false, quiet: false };
     recording = r;
+    // Палец уже отпущен, пока браузер ждал доступ к микрофону: не пишем вхолостую.
+    if (micHoldUpAt && Date.now() - micHoldUpAt > 700) {
+      cancelRecording({ quiet: true });
+    }
     recorder.addEventListener('dataavailable', (ev) => {
       if (ev.data && ev.data.size) r.chunks.push(ev.data);
     });
@@ -2875,16 +2882,24 @@
     await sendMediaMessage('', blob, 'audio');
   }
 
-  /* ---------- Видеосообщения «кружочки» ---------- */
+  /* ---------- Видеосообщения «кружочки» (2.0.0, логика Telegram) ---------- */
   const CIRCLE_MAX_SECONDS = 20;
-  const CIRCLE_SIZE = 480;
+  const CIRCLE_SIZE = 240;
+  const CIRCLE_CAPTURE_FPS = 24;
   const CIRCLE_TTL_MS = 24 * 60 * 60 * 1000;
   const CIRCLE_PURGE_KEY = 'nl_circle_purge_at';
   const CIRCLE_PURGE_EVERY = 10 * 60 * 1000;
-  const CIRCLE_RING_LEN = 289;
+  const CIRCLE_RING_LEN = 2 * Math.PI * 47;
+  const CIRCLE_DRAG_CANCEL = 90;
+  const CIRCLE_DRAG_LOCK = 70;
+  const CIRCLE_HOLD_DELAY = 170;
+  const CIRCLE_MIN_MS = 1000;
   let circleRec = null;
   let circlePurgeTimer = 0;
   let circleObserver = null;
+  let circleGesture = null;
+  let modePress = null;
+  let micHoldUpAt = 0;
 
   // Кружок живёт в тексте сообщения: [circle:<url>]. База разрешает в media_type
   // только image/audio, поэтому маркер избавляет от миграции схемы.
@@ -2908,11 +2923,11 @@
     const url = esc(ref.url);
     return `
       <div class="msg-circle" data-circle data-src="${url}" data-duration="${ref.duration || 0}" role="button" tabindex="0" aria-label="Видеосообщение — включить звук">
-        <video class="circle-video" src="${url}" playsinline muted loop preload="metadata"></video>
+        <video class="circle-video" src="${url}" playsinline muted loop autoplay preload="metadata"></video>
         <span class="circle-ring" aria-hidden="true">
           <svg viewBox="0 0 100 100">
-            <circle class="circle-ring-track" cx="50" cy="50" r="46"></circle>
-            <circle class="circle-ring-bar" cx="50" cy="50" r="46"></circle>
+            <circle class="circle-ring-track" cx="50" cy="50" r="47"></circle>
+            <circle class="circle-ring-bar" cx="50" cy="50" r="47"></circle>
           </svg>
         </span>
         <span class="circle-time" data-circle-time>0:00</span>
@@ -2946,33 +2961,63 @@
     }
   }
 
-  // Тап: включаем звук и кольцо прогресса. Повторный тап — снова без звука.
+  // Возврат к обычному режиму: маленький круг, без звука, зациклён.
+  function resetCircleToLoop(wrap) {
+    const v = circleVideoOf(wrap);
+    if (!v) return;
+    try {
+      v.pause();
+    } catch (e) {
+      /* ignore */
+    }
+    v.muted = true;
+    v.loop = true;
+    try {
+      v.currentTime = 0;
+    } catch (e) {
+      /* ignore */
+    }
+    wrap.classList.remove('sound-on', 'circle-expanded', 'circle-paused');
+    paintCircleSound(wrap, false);
+    paintCircle(wrap);
+    v.play().catch(() => {});
+  }
+
+  // Тап по кружку: разворот до 240px, звук с начала, кольцо прогресса.
+  // Повторный тап — пауза, ещё один — продолжить. Конец — снова бесшумный луп.
   function toggleCircleSound(wrap) {
     const v = circleVideoOf(wrap);
     if (!v) return;
-    if (!v.muted) {
-      v.muted = true;
-      paintCircleSound(wrap, false);
+    if (!wrap.classList.contains('sound-on')) {
+      $$('#chat-scroll [data-circle]').forEach((other) => {
+        if (other !== wrap) resetCircleToLoop(other);
+      });
+      wrap.classList.add('circle-expanded', 'sound-on');
+      wrap.classList.remove('circle-paused');
+      v.loop = false;
+      v.muted = false;
+      try {
+        v.currentTime = 0;
+      } catch (e) {
+        /* ignore */
+      }
+      paintCircleSound(wrap, true);
       paintCircle(wrap);
+      v.play().catch(() => {
+        toast('Не удалось включить звук — нажмите ещё раз', 'error', 2600);
+      });
       return;
     }
-    $$('#chat-scroll [data-circle]').forEach((other) => {
-      if (other === wrap) return;
-      const otherVideo = circleVideoOf(other);
-      if (otherVideo) otherVideo.muted = true;
-      paintCircleSound(other, false);
-    });
-    v.muted = false;
-    v.loop = true;
-    v.currentTime = 0;
-    paintCircleSound(wrap, true);
-    paintCircle(wrap);
-    v.play().catch(() => {
-      toast('Не удалось включить звук — нажмите ещё раз', 'error', 2600);
-    });
+    if (!v.paused) {
+      v.pause();
+      wrap.classList.add('circle-paused');
+      return;
+    }
+    wrap.classList.remove('circle-paused');
+    v.play().catch(() => {});
   }
 
-  // Играем только те кружки, что видны в ленте, и без звука.
+  // Играем только видимые кружки без звука.
   function bindCirclePlayers() {
     if (circleObserver) {
       circleObserver.disconnect();
@@ -2987,6 +3032,7 @@
       if (!v) return;
       v.addEventListener('timeupdate', () => paintCircle(wrap));
       v.addEventListener('loadedmetadata', () => paintCircle(wrap));
+      v.addEventListener('ended', () => resetCircleToLoop(wrap));
     });
     if (!('IntersectionObserver' in window)) {
       wraps.forEach((wrap) => {
@@ -3000,8 +3046,11 @@
         entries.forEach((entry) => {
           const v = circleVideoOf(entry.target);
           if (!v) return;
-          if (entry.isIntersecting) v.play().catch(() => {});
-          else v.pause();
+          if (entry.isIntersecting) {
+            if (v.muted) v.play().catch(() => {});
+          } else {
+            v.pause();
+          }
         });
       },
       { threshold: 0.2 }
@@ -3050,12 +3099,12 @@
       { list: testIds, text: TEST_TAG + '[circle-expired]' },
     ]) {
       if (!group.list.length) continue;
-      const { data: upd, error } = await sb
+      const { data: upd, error: updateError } = await sb
         .from('messages')
         .update({ text: group.text })
         .in('id', group.list)
         .select('id');
-      if (error) updErr = error;
+      if (updateError) updErr = updateError;
       if (upd && upd.length) updated.push(...upd);
     }
     if (updErr || !updated.length) {
@@ -3073,7 +3122,193 @@
     return ids.length;
   }
 
-  /* ---------- Запись кружочка ---------- */
+  /* ---------- Универсальная кнопка: микрофон / камера ---------- */
+  function chatMode() {
+    return state.chatMode === 'cam' ? 'cam' : 'mic';
+  }
+
+  function paintChatMode(btn) {
+    const el = btn || $('#chat-mode');
+    if (!el) return;
+    const cam = chatMode() === 'cam';
+    el.innerHTML = `<i data-lucide="${cam ? 'video' : 'mic'}"></i>`;
+    el.title = cam ? 'Кружок · тап — микрофон, удержание — запись' : 'Голосовое · тап — камера, удержание — запись';
+    el.setAttribute('aria-label', cam ? 'Записать кружок: зажмите кнопку' : 'Записать голосовое: зажмите кнопку');
+    icons();
+  }
+
+  function toggleChatMode() {
+    state.chatMode = chatMode() === 'cam' ? 'mic' : 'cam';
+    try {
+      localStorage.setItem('nl_chat_mode', state.chatMode);
+    } catch (e) {
+      /* ignore */
+    }
+    paintChatMode();
+  }
+
+  /* ---------- Оверлей записи ---------- */
+  function ensureCircleUi() {
+    let box = $('#circle-rec');
+    if (box) return box;
+    box = document.createElement('div');
+    box.id = 'circle-rec';
+    box.className = 'circle-rec';
+    box.hidden = true;
+    box.innerHTML = `
+      <div class="circle-stage" id="circle-stage">
+        <div class="circle-rec-frame" id="circle-frame">
+          <video id="circle-preview" playsinline muted autoplay></video>
+          <span class="circle-rec-ring" aria-hidden="true">
+            <svg viewBox="0 0 100 100">
+              <circle class="circle-rec-track" cx="50" cy="50" r="47"></circle>
+              <circle class="circle-rec-bar" cx="50" cy="50" r="47"></circle>
+            </svg>
+          </span>
+          <span class="circle-rec-time" id="circle-rec-time">0:00</span>
+        </div>
+        <p class="circle-rec-hint" id="circle-rec-hint"><b>‹</b> влево — отмена&nbsp;&nbsp;·&nbsp;&nbsp;вверх — закрепить</p>
+        <div class="circle-rec-actions" id="circle-rec-actions" hidden>
+          <button class="circle-act danger" type="button" id="circle-cancel" aria-label="Отменить запись" title="Отмена">
+            <i data-lucide="trash-2"></i>
+          </button>
+          <button class="circle-act" type="button" id="circle-flip" aria-label="Сменить камеру" title="Сменить камеру" hidden>
+            <i data-lucide="refresh-cw"></i>
+          </button>
+          <button class="circle-act send" type="button" id="circle-send" aria-label="Отправить кружок" title="Отправить">
+            <i data-lucide="send-horizontal"></i>
+          </button>
+        </div>
+      </div>`;
+    // Оверлей живёт вне #view, поэтому кнопки слушаем на нём самом.
+    box.addEventListener('click', (e) => {
+      if (e.target.closest('#circle-cancel')) finishCircle(false);
+      else if (e.target.closest('#circle-send')) finishCircle(true);
+      else if (e.target.closest('#circle-flip')) flipCircleCamera(circleRec);
+    });
+    // Двойной тап по самому кругу — переворот камеры без разрыва записи.
+    const frame = $('#circle-frame', box);
+    let lastTap = 0;
+    frame.addEventListener('click', () => {
+      const now = Date.now();
+      if (now - lastTap < 380) {
+        flipCircleCamera(circleRec);
+        lastTap = 0;
+        return;
+      }
+      lastTap = now;
+    });
+    document.body.appendChild(box);
+    icons();
+    return box;
+  }
+
+  function setCircleUi(on) {
+    const box = ensureCircleUi();
+    box.hidden = !on;
+    box.classList.remove('locked');
+    box.style.removeProperty('--circle-cancel');
+    const stage = $('#circle-stage', box);
+    if (stage) stage.style.transform = '';
+    const actions = $('#circle-rec-actions', box);
+    if (actions) actions.hidden = true;
+    const hint = $('#circle-rec-hint', box);
+    if (hint) hint.hidden = false;
+    document.body.classList.toggle('circle-rec-open', !!on);
+    const t = $('#circle-rec-time');
+    if (t) t.textContent = '0:00';
+    const bar = $('.circle-rec-bar', box);
+    if (bar) bar.style.strokeDashoffset = String(CIRCLE_RING_LEN);
+    if (on) icons();
+  }
+
+  function lockCircle(r, quiet) {
+    if (!r || r.done) return;
+    r.locked = true;
+    const box = $('#circle-rec');
+    if (!box) return;
+    box.classList.add('locked');
+    box.style.removeProperty('--circle-cancel');
+    const stage = $('#circle-stage');
+    if (stage) stage.style.transform = '';
+    const actions = $('#circle-rec-actions');
+    if (actions) actions.hidden = false;
+    const hint = $('#circle-rec-hint');
+    if (hint) hint.hidden = true;
+    icons();
+    if (!quiet) toast('Запись закреплена — отпустите палец', 'info', 1600);
+  }
+
+  function circleDrag(dx, dy) {
+    const stage = $('#circle-stage');
+    if (stage) {
+      const tx = Math.max(-110, Math.min(30, dx * 0.35));
+      const ty = Math.max(-80, Math.min(30, dy * 0.35));
+      stage.style.transform = `translate(${tx}px, ${ty}px)`;
+    }
+    const box = $('#circle-rec');
+    if (box) box.style.setProperty('--circle-cancel', String(Math.max(0, Math.min(1, -dx / CIRCLE_DRAG_CANCEL))));
+  }
+
+  function stopCircleStreams(r) {
+    if (!r) return;
+    if (r.raf) cancelAnimationFrame(r.raf);
+    r.raf = 0;
+    if (r.timer) {
+      clearInterval(r.timer);
+      r.timer = 0;
+    }
+    if (r.stream) r.stream.getTracks().forEach((t) => t.stop());
+    if (r.videoStream) r.videoStream.getTracks().forEach((t) => t.stop());
+    if (r.source) {
+      r.source.pause();
+      r.source.srcObject = null;
+    }
+    const preview = $('#circle-preview');
+    if (preview) preview.srcObject = null;
+  }
+
+  function finishCircle(send, quiet) {
+    const r = circleRec;
+    if (!r || r.done) return;
+    r.done = true;
+    r.cancelled = !send;
+    circleRec = null;
+    stopCircleStreams(r);
+    setCircleUi(false);
+    try {
+      if (r.recorder && r.recorder.state !== 'inactive') r.recorder.stop();
+    } catch (e) {
+      /* ignore */
+    }
+    if (!send && !quiet) toast('Запись отменена', 'info', 2000);
+  }
+
+  // Отпустили палец без свайпов: короткий кружок отменяем, остальное отправляем.
+  function circleRelease() {
+    const r = circleRec;
+    if (!r || r.done || r.locked) return;
+    if (Date.now() - r.started < CIRCLE_MIN_MS) {
+      toast('Кружок слишком короткий', 'info', 1800);
+      finishCircle(false, true);
+      return;
+    }
+    finishCircle(true);
+  }
+
+  async function finishCircleUpload(r) {
+    if (!r || r.cancelled) return;
+    const type = (r.recorder && r.recorder.mimeType) || 'video/webm';
+    const blob = new Blob(r.chunks, { type });
+    if (!blob.size) {
+      toast('Запись пустая', 'error');
+      return;
+    }
+    if (blob.size > 1.5 * 1024 * 1024) console.warn('[circle size]', Math.round(blob.size / 1024), 'КБ');
+    const seconds = Math.max(1, Math.min(CIRCLE_MAX_SECONDS, Math.round((Date.now() - r.started) / 1000)));
+    await sendMediaMessage('', blob, 'circle', seconds);
+  }
+
   function circleMime() {
     if (typeof MediaRecorder === 'undefined') return '';
     const list = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4'];
@@ -3087,7 +3322,6 @@
     return '';
   }
 
-  // Сколько у устройства камер: кнопку переворота показываем только если их 2+.
   async function circleCameraCount() {
     try {
       const list = await navigator.mediaDevices.enumerateDevices();
@@ -3102,7 +3336,7 @@
     const ideal = {
       width: { ideal: CIRCLE_SIZE },
       height: { ideal: CIRCLE_SIZE },
-      frameRate: { ideal: 24, max: 30 },
+      frameRate: { ideal: CIRCLE_CAPTURE_FPS, max: CIRCLE_CAPTURE_FPS },
     };
     const variants =
       facing === 'environment'
@@ -3178,7 +3412,6 @@
         preview.play().catch(() => {});
       }
       paintCircleFacing(r);
-      toast(next === 'user' ? 'Фронтальная камера' : 'Основная камера', 'info', 1600);
     } catch (err) {
       console.warn('[circle flip]', err);
       toast('Не удалось переключить камеру', 'error', 2800);
@@ -3186,95 +3419,6 @@
       r.switching = false;
       if (btn) btn.classList.remove('busy');
     }
-  }
-
-  function ensureCircleUi() {
-    let box = $('#circle-rec');
-    if (box) return box;
-    box = document.createElement('div');
-    box.id = 'circle-rec';
-    box.className = 'circle-rec';
-    box.hidden = true;
-    box.innerHTML = `
-      <div class="circle-rec-card">
-        <div class="circle-rec-frame">
-          <video id="circle-preview" playsinline muted autoplay></video>
-          <span class="circle-rec-timer" id="circle-rec-time">0:00</span>
-        </div>
-        <p class="circle-rec-hint">До 20 секунд. В ленте кружок играет без звука — звук включается тапом.</p>
-        <div class="circle-rec-actions">
-          <button class="circle-rec-btn" type="button" id="circle-cancel"><i data-lucide="x"></i>Отмена</button>
-          <button class="circle-rec-flip" type="button" id="circle-flip" aria-label="Сменить камеру" title="Сменить камеру" hidden>
-            <i data-lucide="refresh-cw"></i>
-          </button>
-          <button class="circle-rec-btn send" type="button" id="circle-send"><i data-lucide="send-horizontal"></i>Отправить</button>
-        </div>
-      </div>`;
-    // Оверлей живёт вне #view, поэтому кнопки слушаем на нём самом.
-    box.addEventListener('click', (e) => {
-      if (e.target.closest('#circle-cancel')) finishCircle(false);
-      else if (e.target.closest('#circle-send')) finishCircle(true);
-      else if (e.target.closest('#circle-flip')) flipCircleCamera(circleRec);
-    });
-    document.body.appendChild(box);
-    icons();
-    return box;
-  }
-
-  function setCircleUi(on) {
-    const box = ensureCircleUi();
-    box.hidden = !on;
-    document.body.classList.toggle('circle-rec-open', !!on);
-    const t = $('#circle-rec-time');
-    if (t) t.textContent = '0:00';
-    if (on) icons();
-  }
-
-  function stopCircleStreams(r) {
-    if (!r) return;
-    if (r.raf) cancelAnimationFrame(r.raf);
-    r.raf = 0;
-    if (r.timer) {
-      clearInterval(r.timer);
-      r.timer = 0;
-    }
-    if (r.stream) r.stream.getTracks().forEach((t) => t.stop());
-    if (r.videoStream) r.videoStream.getTracks().forEach((t) => t.stop());
-    if (r.source) {
-      r.source.pause();
-      r.source.srcObject = null;
-    }
-    const preview = $('#circle-preview');
-    if (preview) preview.srcObject = null;
-  }
-
-  function finishCircle(send, quiet) {
-    const r = circleRec;
-    if (!r || r.done) return;
-    r.done = true;
-    r.cancelled = !send;
-    circleRec = null;
-    stopCircleStreams(r);
-    setCircleUi(false);
-    try {
-      if (r.recorder && r.recorder.state !== 'inactive') r.recorder.stop();
-    } catch (e) {
-      /* ignore */
-    }
-    if (!send && !quiet) toast('Запись отменена', 'info', 2000);
-  }
-
-  async function finishCircleUpload(r) {
-    if (!r || r.cancelled) return;
-    const type = (r.recorder && r.recorder.mimeType) || 'video/webm';
-    const blob = new Blob(r.chunks, { type });
-    if (!blob.size) {
-      toast('Запись пустая', 'error');
-      return;
-    }
-    if (blob.size > 2.5 * 1024 * 1024) console.warn('[circle size]', Math.round(blob.size / 1024), 'КБ');
-    const seconds = Math.max(1, Math.min(CIRCLE_MAX_SECONDS, Math.round((Date.now() - r.started) / 1000)));
-    await sendMediaMessage('', blob, 'circle', seconds);
   }
 
   async function startCircleRecording() {
@@ -3296,7 +3440,7 @@
           facingMode: 'user',
           width: { ideal: CIRCLE_SIZE },
           height: { ideal: CIRCLE_SIZE },
-          frameRate: { ideal: 24, max: 30 },
+          frameRate: { ideal: CIRCLE_CAPTURE_FPS, max: CIRCLE_CAPTURE_FPS },
         },
       });
     } catch (err) {
@@ -3334,6 +3478,7 @@
       source,
       facing: 'user',
       switching: false,
+      locked: false,
       recorder: null,
       chunks: [],
       started: Date.now(),
@@ -3345,7 +3490,7 @@
     circleRec = r;
     paintCircleFacing(r);
 
-    // Квадрат 480x480 по центру кадра. Фронтальную камеру зеркалим,
+    // Квадрат 240x240 по центру кадра. Фронтальную камеру зеркалим,
     // основную — нет, чтобы текст в кадре читался нормально.
     const draw = () => {
       if (circleRec !== r) return;
@@ -3366,13 +3511,13 @@
     };
     draw();
 
-    const canvasStream = canvas.captureStream(12);
+    const canvasStream = canvas.captureStream(CIRCLE_CAPTURE_FPS);
     const mixed = new MediaStream();
     canvasStream.getVideoTracks().forEach((t) => mixed.addTrack(t));
     stream.getAudioTracks().forEach((t) => mixed.addTrack(t));
 
     const mime = circleMime();
-    const opts = { videoBitsPerSecond: 550000, audioBitsPerSecond: 64000 };
+    const opts = { videoBitsPerSecond: 350000, audioBitsPerSecond: 48000 };
     try {
       r.recorder = mime
         ? new MediaRecorder(mixed, { ...opts, mimeType: mime })
@@ -3392,14 +3537,122 @@
     r.recorder.start();
 
     setCircleUi(true);
+    paintCircleFacing(r);
+    if (!circleGesture) lockCircle(r, true);
     r.timer = setInterval(() => {
       if (circleRec !== r) return;
-      const sec = Math.floor((Date.now() - r.started) / 1000);
+      const elapsed = Date.now() - r.started;
       const el = $('#circle-rec-time');
-      if (el) el.textContent = `0:${String(Math.min(sec, CIRCLE_MAX_SECONDS)).padStart(2, '0')}`;
-      if (sec >= CIRCLE_MAX_SECONDS) finishCircle(true);
-    }, 200);
+      if (el) el.textContent = recClock(elapsed);
+      const bar = $('.circle-rec-bar');
+      if (bar) {
+        const ratio = Math.min(1, elapsed / (CIRCLE_MAX_SECONDS * 1000));
+        bar.style.strokeDashoffset = String(CIRCLE_RING_LEN - CIRCLE_RING_LEN * ratio);
+      }
+      if (elapsed >= CIRCLE_MAX_SECONDS * 1000) finishCircle(true);
+    }, 100);
   }
+
+  /* ---------- Жесты универсальной кнопки ---------- */
+  function endModePress(e, cancelled) {
+    if (!modePress || (e && e.pointerId !== modePress.pointerId)) return;
+    const p = modePress;
+    modePress = null;
+    if (p.timer) clearTimeout(p.timer);
+    if (!p.started) {
+      if (!p.moved && !cancelled && Date.now() - p.at < 600) toggleChatMode();
+      return;
+    }
+    if (p.mode === 'cam') {
+      circleGesture = null;
+      if (cancelled) {
+        if (circleRec) finishCircle(false, true);
+        return;
+      }
+      circleRelease();
+      return;
+    }
+    micHoldUpAt = Date.now();
+    if (cancelled) {
+      if (recording) cancelRecording({ quiet: true });
+      return;
+    }
+    if (!recording) return;
+    const held = Date.now() - recording.started;
+    if (held < CIRCLE_MIN_MS) cancelRecording({ quiet: false });
+    else stopRecording();
+  }
+
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      const btn = e.target.closest && e.target.closest('#chat-mode');
+      if (!btn || btn.disabled || e.button === 2) return;
+      e.preventDefault();
+      try {
+        btn.setPointerCapture(e.pointerId);
+      } catch (err) {
+        /* ignore */
+      }
+      modePress = {
+        pointerId: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        at: Date.now(),
+        mode: chatMode(),
+        started: false,
+        moved: false,
+        timer: 0,
+      };
+      micHoldUpAt = 0;
+      modePress.timer = setTimeout(() => {
+        if (!modePress || modePress.pointerId !== e.pointerId) return;
+        modePress.started = true;
+        if (modePress.mode === 'cam') {
+          circleGesture = { active: true };
+          startCircleRecording();
+        } else {
+          startRecording();
+        }
+      }, CIRCLE_HOLD_DELAY);
+    },
+    { passive: false }
+  );
+
+  document.addEventListener('pointermove', (e) => {
+    if (!modePress || e.pointerId !== modePress.pointerId) return;
+    const dx = e.clientX - modePress.x;
+    const dy = e.clientY - modePress.y;
+    if (!modePress.started) {
+      if (Math.abs(dx) + Math.abs(dy) > 14) {
+        modePress.moved = true;
+        if (modePress.timer) clearTimeout(modePress.timer);
+        modePress.timer = 0;
+      }
+      return;
+    }
+    if (modePress.mode !== 'cam' || !circleRec || circleRec.locked) return;
+    circleDrag(dx, dy);
+    if (dx <= -CIRCLE_DRAG_CANCEL) {
+      const r = circleRec;
+      circleGesture = null;
+      if (r) finishCircle(false, true);
+      toast('Запись отменена', 'info', 1600);
+      modePress = null;
+      return;
+    }
+    if (dy <= -CIRCLE_DRAG_LOCK) {
+      const r = circleRec;
+      if (r) lockCircle(r, false);
+    }
+  });
+
+  document.addEventListener('pointerup', (e) => endModePress(e, false));
+  document.addEventListener('pointercancel', (e) => endModePress(e, true));
+
+  window.addEventListener('blur', () => {
+    if (modePress) endModePress(null, true);
+  });
 
   function subscribeChat() {
     if (DEMO || !sb || state.channel) return;
@@ -5968,14 +6221,6 @@
       }
       if (e.target.closest('[data-chat-attach]')) {
         $('#chat-file')?.click();
-        return;
-      }
-      if (e.target.closest('[data-chat-mic]')) {
-        startRecording();
-        return;
-      }
-      if (e.target.closest('[data-chat-circle]')) {
-        startCircleRecording();
         return;
       }
       const removeShot = e.target.closest('[data-preview-remove]');

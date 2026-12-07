@@ -3059,7 +3059,7 @@ body.update-locked {
 }
 
 /* =====================================================================
-   Видеосообщения «кружочки» (1.9.0)
+   Видеосообщения «кружочки» (2.0.0, логика Telegram)
    ===================================================================== */
 
 /* Кружок живёт без пузыря: только сам круг и подпись с ником сверху. */
@@ -3083,12 +3083,13 @@ body.update-locked {
   box-shadow: 0 6px 20px -10px rgba(0, 0, 0, 0.9);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s ease;
 }
-@media (min-width: 1024px) {
-  .msg-circle {
-    width: 210px;
-    height: 210px;
-  }
+.msg-circle.circle-expanded {
+  width: 240px;
+  height: 240px;
+  box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.4), 0 18px 40px -18px rgba(76, 29, 149, 0.9);
 }
 .circle-video {
   display: block;
@@ -3115,16 +3116,18 @@ body.update-locked {
 }
 .circle-ring-track {
   fill: none;
-  stroke: rgba(15, 23, 42, 0.55);
+  stroke: rgba(15, 23, 42, 0.5);
   stroke-width: 3;
 }
 .circle-ring-bar {
   fill: none;
-  stroke: #c7d2fe;
-  stroke-width: 3;
+  stroke: #a78bfa;
+  stroke-width: 3.5;
   stroke-linecap: round;
-  stroke-dasharray: 289;
-  stroke-dashoffset: var(--circle-dash, 289);
+  stroke-dasharray: 295.31;
+  stroke-dashoffset: var(--circle-dash, 295.31);
+  filter: drop-shadow(0 0 4px rgba(167, 139, 250, 0.65));
+  transition: stroke-dashoffset 0.12s linear;
 }
 .circle-time {
   position: absolute;
@@ -3157,14 +3160,18 @@ body.update-locked {
   background: rgba(2, 6, 23, 0.62);
   color: #e2e8f0;
   pointer-events: none;
+  transition: background 0.18s ease;
 }
 .circle-sound svg {
   width: 13px;
   height: 13px;
 }
 .msg-circle.sound-on .circle-sound {
-  background: rgba(99, 102, 241, 0.85);
+  background: rgba(124, 58, 237, 0.9);
   color: #fff;
+}
+.msg-circle.circle-paused .circle-sound {
+  background: rgba(2, 6, 23, 0.82);
 }
 .circle-expired {
   display: inline-flex;
@@ -3183,37 +3190,52 @@ body.update-locked {
   height: 13px;
 }
 
-/* Запись кружка */
+/* Универсальная кнопка микрофон/камера: при тексте её сменяет отправка. */
+.composer-main .chat-mode {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.composer.has-text .chat-mode {
+  display: none;
+}
+
+/* ---------- Запись кружка ---------- */
 .circle-rec {
   position: fixed;
   inset: 0;
   z-index: 120;
   display: grid;
   place-items: center;
-  padding: 20px;
-  background: rgba(2, 6, 23, 0.88);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  padding: 24px;
+  background: rgba(2, 6, 23, 0.82);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  touch-action: none;
 }
 .circle-rec[hidden] {
   display: none !important;
 }
-.circle-rec-card {
-  width: min(320px, 100%);
-  text-align: center;
+.circle-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: transform 0.08s linear;
 }
 .circle-rec-frame {
   position: relative;
-  width: 260px;
-  height: 260px;
-  max-width: 76vw;
-  max-height: 76vw;
-  margin: 0 auto;
-  border: 2px solid rgba(129, 140, 248, 0.5);
+  width: 240px;
+  height: 240px;
+  max-width: 72vw;
+  max-height: 72vw;
   border-radius: 50%;
   overflow: hidden;
   background: #0b1220;
-  box-shadow: 0 0 0 6px rgba(99, 102, 241, 0.12), 0 24px 60px -22px rgba(0, 0, 0, 0.95);
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.45), 0 26px 70px -26px rgba(0, 0, 0, 0.95);
+  transition: box-shadow 0.18s ease;
+}
+.circle-rec.locked .circle-rec-frame {
+  box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.8), 0 26px 70px -26px rgba(0, 0, 0, 0.95);
 }
 .circle-rec-frame video {
   display: block;
@@ -3224,14 +3246,40 @@ body.update-locked {
 .circle-rec-frame.mirrored video {
   transform: scaleX(-1);
 }
-.circle-rec-timer {
+.circle-rec-ring {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.circle-rec-ring svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.circle-rec-track {
+  fill: none;
+  stroke: rgba(15, 23, 42, 0.55);
+  stroke-width: 2.5;
+}
+.circle-rec-bar {
+  fill: none;
+  stroke: #a78bfa;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 295.31;
+  stroke-dashoffset: 295.31;
+  filter: drop-shadow(0 0 5px rgba(167, 139, 250, 0.75));
+  transition: stroke-dashoffset 0.1s linear;
+}
+.circle-rec-time {
   position: absolute;
   left: 50%;
-  bottom: 12px;
+  bottom: 14px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: rgba(2, 6, 23, 0.75);
-  color: #fecaca;
+  background: rgba(2, 6, 23, 0.78);
+  color: #f5f3ff;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   font-weight: 700;
@@ -3239,79 +3287,73 @@ body.update-locked {
   transform: translateX(-50%);
 }
 .circle-rec-hint {
-  margin: 14px auto 0;
-  max-width: 280px;
-  font-size: 11px;
+  margin: 18px auto 0;
+  max-width: 300px;
+  color: rgba(226, 232, 240, 0.55);
+  font-size: 11.5px;
   line-height: 1.45;
-  color: #94a3b8;
+  text-align: center;
+  transition: opacity 0.15s ease;
+}
+.circle-rec-hint b {
+  color: #c4b5fd;
+  font-weight: 700;
 }
 .circle-rec-actions {
   display: flex;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 14px;
+  margin-top: 20px;
 }
-.circle-rec-btn {
-  display: inline-flex;
-  flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 11px 12px;
-  border: 1px solid var(--line);
-  border-radius: 0.8rem;
-  background: rgba(148, 163, 184, 0.08);
-  color: #e2e8f0;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.circle-rec-btn svg {
-  width: 15px;
-  height: 15px;
-}
-.circle-rec-btn.send {
-  border-color: rgba(99, 102, 241, 0.5);
-  background: linear-gradient(180deg, #6366f1, #4f46e5);
-  color: #fff;
-}
-.circle-rec-btn:active {
-  transform: scale(0.98);
-}
-.circle-rec-flip {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 1px solid rgba(129, 140, 248, 0.45);
-  border-radius: 50%;
-  background: rgba(30, 41, 59, 0.9);
-  color: #c7d2fe;
-  cursor: pointer;
-  transition: background 0.15s ease, transform 0.12s ease;
-}
-.circle-rec-flip[hidden] {
+.circle-rec-actions[hidden] {
   display: none;
 }
-.circle-rec-flip svg {
-  width: 19px;
-  height: 19px;
+.circle-act {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 50%;
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s ease, transform 0.12s ease;
 }
-.circle-rec-flip:hover {
-  background: rgba(79, 70, 229, 0.55);
+.circle-act svg {
+  width: 20px;
+  height: 20px;
 }
-.circle-rec-flip:active {
-  transform: scale(0.96);
+.circle-act:hover {
+  background: rgba(71, 85, 105, 0.9);
 }
-.circle-rec-flip.busy svg {
+.circle-act:active {
+  transform: scale(0.95);
+}
+.circle-act[hidden] {
+  display: none;
+}
+.circle-act.danger {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: rgba(244, 63, 94, 0.16);
+  color: #fecdd3;
+}
+.circle-act.send {
+  border-color: rgba(139, 92, 246, 0.55);
+  background: linear-gradient(180deg, #8b5cf6, #6d28d9);
+  color: #fff;
+}
+.circle-act.busy svg {
   animation: circleFlipSpin 0.7s linear infinite;
 }
 @keyframes circleFlipSpin {
   to {
     transform: rotate(360deg);
   }
+}
+.circle-rec.locked .circle-rec-hint {
+  display: none;
 }
 body.circle-rec-open {
   overflow: hidden;
