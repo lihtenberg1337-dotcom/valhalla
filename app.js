@@ -31,6 +31,7 @@
   const state = {
     tab: 'home',
     clanTab: 'members',
+    chat: 'general',
     search: '',
     guideCat: 'all',
     nick: (localStorage.getItem('nl_nick') || '').trim(),
@@ -418,8 +419,13 @@
       rules: sb.from('rules').select('*').order('order_index', { ascending: true }),
       devlog: sb.from('devlog').select('*').order('created_at', { ascending: false }).limit(10),
       cw_roster: sb.from('cw_roster').select('*').order('group_type').order('position'),
-      // Только последние 50 сообщений: не выкачиваем всю историю чата при входе.
-      messages: sb.from('messages').select('*').order('created_at', { ascending: false }).limit(50),
+      // Только последние 50 сообщений общего канала: тест-чат обычным не грузим.
+      messages: sb
+        .from('messages')
+        .select('*')
+        .not('text', 'like', TEST_TAG + '%')
+        .order('created_at', { ascending: false })
+        .limit(50),
       punishments: sb.from('punishments').select('*').order('created_at', { ascending: false }).limit(200),
     };
     const backgroundKeys = Object.keys(background);
@@ -428,6 +434,16 @@
         tableErrors.push(...applyResults(backgroundKeys, results));
         state.dbError = state.dbError || tableErrors[0] || '';
         mergeMessages((state.messages || []).slice().reverse());
+        if (chatAdmin()) {
+          const testRes = await sb
+            .from('messages')
+            .select('*')
+            .like('text', TEST_TAG + '%')
+            .order('created_at', { ascending: false })
+            .limit(50);
+          if (!testRes.error && testRes.data) mergeMessages(testRes.data.slice().reverse());
+          else if (testRes.error) console.warn('[chat test]', testRes.error.message);
+        }
         await Promise.all([loadShopData(), loadStickers()]);
         renderAfterBackgroundLoad();
       })
@@ -1236,25 +1252,26 @@
 
   function messageEl(m, prev) {
     const mine = state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase();
-    const important = isImportantMention(m.text);
+    const body = msgText(m);
+    const important = isImportantMention(body);
     const grouped = isGroupedWith(prev, m);
     const quote = m.reply_to_nick
       ? `<button class="msg-quote" type="button" data-reply-jump="${esc(String(m.reply_to_id || ''))}" title="Перейти к сообщению">
            <span class="msg-quote-nick">${esc(m.reply_to_nick)}</span>
-           <span class="msg-quote-text">${esc(m.reply_to_text || 'Сообщение')}</span>
+           <span class="msg-quote-text">${esc(stripTestText(m.reply_to_text) || 'Сообщение')}</span>
          </button>`
       : '';
     const author = memberByNick(m.nick);
-    const sticker = parseSticker(m.text);
+    const sticker = parseSticker(body);
     const photoUrls = m.media_type === 'image' ? mediaUrls(m) : [];
     const hasPhoto = photoUrls.length > 0;
-    const photoOnly = hasPhoto && !sticker && !String(m.text || '').trim() && !m.reply_to_nick;
+    const photoOnly = hasPhoto && !sticker && !body.trim() && !m.reply_to_nick;
     const circle = circleRef(m);
     const circleOnly = !!circle && !sticker && !m.reply_to_nick;
     const bodyHtml = sticker
       ? stickerHtml(sticker)
-      : m.text && !circle
-        ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${highlightMentions(m.text)}</p>`
+      : body && !circle
+        ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${highlightMentions(body)}</p>`
         : '';
     return `
       <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''} ${sticker ? 'msg-sticker' : ''} ${hasPhoto ? 'msg-with-photo' : ''} ${photoOnly ? 'msg-photo-only' : ''} ${circleOnly ? 'msg-circle-only' : ''}" data-id="${esc(m.id ?? '')}">
@@ -1326,7 +1343,7 @@
   }
 
   function copyMessage(m) {
-    const raw = String((m && m.text) || '').trim();
+    const raw = msgText(m).trim();
     const sticker = parseSticker(raw);
     if (sticker) {
       copyText(sticker.label);
@@ -1503,6 +1520,47 @@
     window.addEventListener('resize', closeMsgMenu);
   }
 
+  /* ---------- Каналы чата: общий и скрытый тест-чат ---------- */
+  // Тестовые сообщения живут в той же таблице, но помечены невидимым для ленты
+  // префиксом. Общий чат такие строки не запрашивает и не показывает,
+  // пуш-уведомления из теста не уходят.
+  const TEST_TAG = '[[test]]';
+
+  function isTestText(text) {
+    return String(text || '').indexOf(TEST_TAG) === 0;
+  }
+
+  function isTestMsg(m) {
+    return !!(m && isTestText(m.text));
+  }
+
+  function msgText(m) {
+    const raw = String((m && m.text) || '');
+    return isTestText(raw) ? raw.slice(TEST_TAG.length).replace(/^\s+/, '') : raw;
+  }
+
+  function stripTestText(text) {
+    const raw = String(text || '');
+    return isTestText(raw) ? raw.slice(TEST_TAG.length).replace(/^\s+/, '') : raw;
+  }
+
+  function chatAdmin() {
+    return canCap('chatmod') || can('dev');
+  }
+
+  function activeChat() {
+    return state.chat === 'test' && chatAdmin() ? 'test' : 'general';
+  }
+
+  function chatTag() {
+    return activeChat() === 'test' ? TEST_TAG : '';
+  }
+
+  function visibleMessages() {
+    const room = activeChat();
+    return (state.messages || []).filter((m) => (isTestMsg(m) ? 'test' : 'general') === room);
+  }
+
   function renderChat() {
     const pen = myPenalty(['mute', 'ban']);
     const muted = !!pen;
@@ -1515,12 +1573,43 @@
           </div>
         </div>
         ${statusBanner()}
-        <div class="mt-3 shrink-0">
-          <h2 class="section-title">Общий чат</h2>
-          <p class="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-500">
-            <span class="h-1.5 w-1.5 rounded-full ${DEMO ? 'bg-amber-400' : 'bg-emerald-400'}"></span>
-            ${DEMO ? 'локальный режим' : 'общий канал клана'}
-          </p>
+        <div class="mt-3 shrink-0 chat-head">
+          <div class="chat-head-row">
+            <div class="min-w-0">
+              <h2 class="section-title">${activeChat() === 'test' ? 'Тестовый чат' : 'Общий чат'}</h2>
+              <p class="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-500">
+                <span class="h-1.5 w-1.5 rounded-full ${
+                  activeChat() === 'test' ? 'bg-amber-400' : DEMO ? 'bg-amber-400' : 'bg-emerald-400'
+                }"></span>
+                ${
+                  activeChat() === 'test'
+                    ? 'песочница админов · пуши отключены'
+                    : DEMO
+                      ? 'локальный режим'
+                      : 'общий канал клана'
+                }
+              </p>
+            </div>
+            ${
+              chatAdmin() && activeChat() === 'test'
+                ? `<button class="chat-clear-test" type="button" data-test-clear title="Удалить все сообщения и медиа тест-чата">
+                     <i data-lucide="trash-2"></i>Очистить
+                   </button>`
+                : ''
+            }
+            ${
+              chatAdmin()
+                ? `<div class="chat-room-switch" role="tablist" aria-label="Канал чата">
+                     <button type="button" role="tab" aria-selected="${activeChat() === 'general'}" class="${
+                       activeChat() === 'general' ? 'on' : ''
+                     }" data-chat-room="general">Общий</button>
+                     <button type="button" role="tab" aria-selected="${activeChat() === 'test'}" class="${
+                       activeChat() === 'test' ? 'on' : ''
+                     }" data-chat-room="test"><i data-lucide="wrench"></i>Тест</button>
+                   </div>`
+                : ''
+            }
+          </div>
         </div>
 
 
@@ -1678,9 +1767,13 @@
   function renderMessages() {
     const box = $('#chat-scroll');
     if (!box) return;
-    box.innerHTML = state.messages.length
-      ? state.messages.map((m, i, arr) => messageEl(m, i > 0 ? arr[i - 1] : null)).join('')
-      : emptyState('Сообщений пока нет. Напишите первым!', 'messages-square');
+    const list = visibleMessages();
+    box.innerHTML = list.length
+      ? list.map((m, i, arr) => messageEl(m, i > 0 ? arr[i - 1] : null)).join('')
+      : emptyState(
+          activeChat() === 'test' ? 'Тест-чат пуст. Отправьте пробное сообщение.' : 'Сообщений пока нет. Напишите первым!',
+          'messages-square'
+        );
     icons();
     bindChatImages();
     bindCirclePlayers();
@@ -1703,7 +1796,7 @@
 
   /* ---------- Ответ на конкретное сообщение ---------- */
   function replySnippet(m) {
-    const text = String((m && m.text) || '').trim().replace(/\s+/g, ' ');
+    const text = msgText(m).trim().replace(/\s+/g, ' ');
     if (m && circleRef(m)) return 'Видеосообщение';
     if (text) return text.slice(0, 120);
     if (m && m.media_type === 'audio') return 'Голосовое сообщение';
@@ -1877,6 +1970,7 @@
   function appendMessage(m) {
     const box = $('#chat-scroll');
     if (!box) return;
+    if ((isTestMsg(m) ? 'test' : 'general') !== activeChat()) return;
     const empty = $('.border-dashed', box);
     if (empty) box.innerHTML = '';
     const idx = (state.messages || []).findIndex((x) => String(x.id) === String(m.id));
@@ -1899,7 +1993,7 @@
       return;
     }
     const nick = state.nick || 'Гость';
-    const payload = { nick, text: body, source: 'web', ...replyFields() };
+    const payload = { nick, text: chatTag() + body, source: 'web', ...replyFields() };
 
     if (DEMO) {
       const m = { id: `local-${Date.now()}`, ...payload, created_at: new Date().toISOString() };
@@ -2559,7 +2653,7 @@
 
     const payload = {
       nick,
-      text: body,
+      text: chatTag() + body,
       source: 'web',
       media_url: urls.length === 1 ? urls[0] : JSON.stringify(urls),
       media_type: 'image',
@@ -2619,13 +2713,22 @@
       kind === 'circle'
         ? {
             nick,
-            text: url ? `[circle:${url}|${Math.max(1, Math.round(Number(duration) || 0))}]` : '',
+            text: url
+              ? chatTag() + `[circle:${url}|${Math.max(1, Math.round(Number(duration) || 0))}]`
+              : '',
             source: 'web',
             media_url: null,
             media_type: null,
             ...replyFields(),
           }
-        : { nick, text: body, source: 'web', media_url: url || null, media_type: kind, ...replyFields() };
+        : {
+            nick,
+            text: chatTag() + body,
+            source: 'web',
+            media_url: url || null,
+            media_type: kind,
+            ...replyFields(),
+          };
 
     if (DEMO) {
       const m = {
@@ -2786,7 +2889,7 @@
   // Кружок живёт в тексте сообщения: [circle:<url>]. База разрешает в media_type
   // только image/audio, поэтому маркер избавляет от миграции схемы.
   function circleRef(m) {
-    const raw = String((m && m.text) || '').trim();
+    const raw = msgText(m).trim();
     if (raw === '[circle-expired]') return { expired: true, url: '', duration: 0 };
     const match = raw.match(/^\[circle:(\S+?)(?:\|([\d.]+))?\]$/i);
     return match ? { expired: false, url: match[1], duration: Number(match[2]) || 0 } : null;
@@ -2933,12 +3036,29 @@
       if (ref && ref.url) await deleteStorageFileByUrl(ref.url);
       ids.push(m.id);
     }
-    const { data: upd, error: updErr } = await sb
-      .from('messages')
-      .update({ text: '[circle-expired]' })
-      .in('id', ids)
-      .select('id');
-    if (updErr || !upd || !upd.length) {
+    // Метку тест-канала сохраняем, иначе кружок «переедет» в общий чат.
+    const testIds = [];
+    const generalIds = [];
+    for (const m of data) {
+      if (!ids.some((id) => String(id) === String(m.id))) continue;
+      (isTestMsg(m) ? testIds : generalIds).push(m.id);
+    }
+    const updated = [];
+    let updErr = null;
+    for (const group of [
+      { list: generalIds, text: '[circle-expired]' },
+      { list: testIds, text: TEST_TAG + '[circle-expired]' },
+    ]) {
+      if (!group.list.length) continue;
+      const { data: upd, error } = await sb
+        .from('messages')
+        .update({ text: group.text })
+        .in('id', group.list)
+        .select('id');
+      if (error) updErr = error;
+      if (upd && upd.length) updated.push(...upd);
+    }
+    if (updErr || !updated.length) {
       // Нет политики UPDATE — убираем строку целиком, чтобы не осталось битой ссылки.
       const { error: delErr } = await sb.from('messages').delete().in('id', ids);
       if (delErr) console.warn('[circle purge delete]', delErr.message);
@@ -2946,7 +3066,7 @@
     }
     state.messages.forEach((m) => {
       if (!ids.some((id) => String(id) === String(m.id))) return;
-      m.text = '[circle-expired]';
+      m.text = (isTestMsg(m) ? TEST_TAG : '') + '[circle-expired]';
     });
     if (state.tab === 'chat') render();
     console.info(`[circle purge] истекло видеосообщений: ${ids.length}`);
@@ -3288,10 +3408,13 @@
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
         const m = payload.new;
         if (!m || state.messages.some((x) => x.id === m.id)) return;
+        const test = isTestMsg(m);
+        // Тест-канал не существует для обычных участников даже в realtime.
+        if (test && !chatAdmin()) return;
         state.messages.push(m);
         if (state.messages.length > 200) state.messages.shift();
-        if (state.tab === 'chat') appendMessage(m);
-        else refreshUnread();
+        if (state.tab === 'chat' && activeChat() === (test ? 'test' : 'general')) appendMessage(m);
+        else if (!test) refreshUnread();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'punishments' }, async () => {
         await reload('punishments');
@@ -3365,6 +3488,7 @@
         sb
           .from('messages')
           .select('*')
+          .not('text', 'like', TEST_TAG + '%')
           .order('created_at', { ascending: false })
           .limit(50)
           .then(({ data, error }) => {
@@ -4879,7 +5003,7 @@
                   ? circleRef(m).expired
                     ? 'Видеосообщение истекло'
                     : 'Видеосообщение'
-                  : m.text
+                  : msgText(m)
               )}</p>
             </div>
             <button class="icon-btn danger" type="button" title="Удалить" data-msg-del="${esc(String(m.id ?? ''))}">
@@ -5274,6 +5398,56 @@
     if (DEMO) return;
     const { data } = await sb.from('messages').select('*').order('created_at', { ascending: false }).limit(80);
     if (data) state.messages = data.slice().reverse();
+  }
+
+  // Очистка только тест-канала: сообщения + их файлы. Общий чат не трогаем.
+  async function clearTestChat() {
+    if (!chatAdmin()) {
+      toast('Очистка тест-чата доступна администраторам', 'error');
+      return;
+    }
+    if (!confirm('Удалить все сообщения и медиа тест-чата? Общий чат останется как есть.')) return;
+
+    const rows = (state.messages || []).filter(isTestMsg);
+    if (DEMO) {
+      state.messages = (state.messages || []).filter((m) => !isTestMsg(m));
+      toast('Тест-чат очищен', 'success');
+      render();
+      return;
+    }
+
+    stopVoice();
+    let removedFiles = 0;
+    for (const m of rows) {
+      for (const mediaUrl of mediaUrls(m)) {
+        if (await deleteStorageFileByUrl(mediaUrl)) removedFiles += 1;
+      }
+      const circle = circleRef(m);
+      if (circle && circle.url && (await deleteStorageFileByUrl(circle.url))) removedFiles += 1;
+    }
+
+    const { data, error } = await sb
+      .from('messages')
+      .delete()
+      .like('text', TEST_TAG + '%')
+      .select('id');
+    if (error) {
+      console.error('[chat test clear]', error);
+      toast(`Не удалось очистить тест-чат: ${error.message}`, 'error', 5200);
+      return;
+    }
+    const deleted = (data || []).length;
+    if (!deleted && rows.length) {
+      toast(
+        'База не удалила сообщения тест-чата: RLS блокирует DELETE в таблице messages.',
+        'error',
+        6500
+      );
+      return;
+    }
+    state.messages = (state.messages || []).filter((m) => !isTestMsg(m));
+    toast(`Тест-чат очищен: сообщений — ${deleted}, файлов — ${removedFiles}`, 'success', 4200);
+    render();
   }
 
   async function clearChat() {
@@ -5766,6 +5940,22 @@
 
     // Скрепка, микрофон, превью и панель записи
     $('#view')?.addEventListener('click', (e) => {
+      const roomBtn = e.target.closest('[data-chat-room]');
+      if (roomBtn) {
+        const room = roomBtn.dataset.chatRoom === 'test' ? 'test' : 'general';
+        if (room === 'test' && !chatAdmin()) return;
+        if (state.chat !== room) {
+          state.chat = room;
+          state.replyTo = null;
+          state.pendingImages = [];
+          render();
+        }
+        return;
+      }
+      if (e.target.closest('[data-test-clear]')) {
+        clearTestChat();
+        return;
+      }
       if (e.target.closest('#chat-scroll-down')) {
         chatPinned = true;
         const box = $('#chat-scroll');
@@ -5992,6 +6182,7 @@
 
   function markChatRead() {
     const newest = (state.messages || []).reduce((acc, m) => {
+      if (isTestMsg(m)) return acc;
       const t = new Date(m.created_at || 0).getTime();
       return t > acc ? t : acc;
     }, 0);
@@ -6014,7 +6205,7 @@
   }
 
   function isUnread(m) {
-    if (!m) return false;
+    if (!m || isTestMsg(m)) return false;
     if (state.nick && String(m.nick || '').toLowerCase() === state.nick.toLowerCase()) return false;
     return new Date(m.created_at || 0).getTime() > readStampMs();
   }
@@ -6335,6 +6526,8 @@
   function sendChatPush(previewText) {
     const cfg = window.CONFIG || {};
     if (DEMO || !cfg.PUSH_WORKER_URL) return;
+    // Песочница админов не должна будить обычных участников.
+    if (activeChat() === 'test') return;
     try {
       fetch(cfg.PUSH_WORKER_URL, {
         method: 'POST',

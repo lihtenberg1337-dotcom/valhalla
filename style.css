@@ -2994,6 +2994,71 @@ body.update-locked {
 }
 
 /* =====================================================================
+   Каналы чата: «Общий | Тест» (1.9.2)
+   ===================================================================== */
+.chat-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.chat-room-switch {
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+}
+.chat-room-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.chat-room-switch button svg {
+  width: 12px;
+  height: 12px;
+}
+.chat-room-switch button.on {
+  background: rgba(99, 102, 241, 0.24);
+  color: #e0e7ff;
+}
+.chat-clear-test {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 6px 9px;
+  border: 1px solid rgba(244, 63, 94, 0.32);
+  border-radius: 999px;
+  background: rgba(244, 63, 94, 0.12);
+  color: #fecdd3;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chat-clear-test svg {
+  width: 13px;
+  height: 13px;
+}
+.chat-clear-test:hover {
+  background: rgba(244, 63, 94, 0.2);
+}
+.chat-head-row .chat-clear-test + .chat-room-switch {
+  margin-left: 0;
+}
+
+/* =====================================================================
    Видеосообщения «кружочки» (1.9.0)
    ===================================================================== */
 
