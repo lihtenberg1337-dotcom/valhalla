@@ -44,9 +44,6 @@
     shopItems: [],
     memberTags: [],
     coinsReady: false,
-    pollVotes: [],
-    pollEnabled: false,
-    pollLoaded: false,
     stickerPacks: [],
     stickers: [],
     stickerPack: 'recent',
@@ -431,7 +428,7 @@
         tableErrors.push(...applyResults(backgroundKeys, results));
         state.dbError = state.dbError || tableErrors[0] || '';
         mergeMessages((state.messages || []).slice().reverse());
-        await Promise.all([loadShopData(), loadPoll(), loadStickers()]);
+        await Promise.all([loadShopData(), loadStickers()]);
         renderAfterBackgroundLoad();
       })
       .catch((err) => console.warn('[supabase background]', err));
@@ -510,211 +507,6 @@
     }
     const exists = (state.stickerPacks || []).some((pk) => String(pk.id) === String(state.stickerPack));
     if (!exists) state.stickerPack = 'recent';
-  }
-
-  // Опрос: голоса в Supabase, один голос на ник с возможностью переголосовать.
-  const POLL_QUESTION = 'Добавляем видео-кружочки в чат как в Телеграме?';
-  const POLL_OPTIONS = [
-    { key: 'yes', label: '🔥 Да, хочу кружочки!', color: '#6366f1' },
-    { key: 'no', label: '👎 Нет, не нужны (хватит текста и фото)', color: '#f59e0b' },
-    { key: 'meh', label: '🤷‍♂️ Мне всё равно', color: '#38bdf8' },
-  ];
-
-  async function loadPoll() {
-    if (DEMO) {
-      state.pollLoaded = true;
-      state.pollEnabled = true;
-      return;
-    }
-    try {
-      const { data, error } = await sb.from('poll_settings').select('enabled').eq('id', 1).limit(1);
-      if (!error) {
-        state.pollLoaded = true;
-        state.pollEnabled = !(data && data[0]) || !!data[0].enabled;
-      }
-    } catch (e) {
-      console.warn('[poll settings]', e);
-    }
-    if (!state.pollLoaded) return;
-    try {
-      const { data, error } = await sb.from('poll_votes').select('voter_nick, option_key');
-      if (!error) state.pollVotes = data || [];
-    } catch (e) {
-      console.warn('[poll votes]', e);
-    }
-  }
-
-  function pollCounts() {
-    const byKey = { yes: 0, no: 0, meh: 0 };
-    (state.pollVotes || []).forEach((v) => {
-      if (byKey[v.option_key] !== undefined) byKey[v.option_key] += 1;
-    });
-    const total = byKey.yes + byKey.no + byKey.meh;
-    return { byKey, total };
-  }
-
-  function myPollVote() {
-    const nick = String(state.nick || '').trim().toLowerCase();
-    const row = (state.pollVotes || []).find((v) => String(v.voter_nick) === nick);
-    return row ? row.option_key : '';
-  }
-
-  function pollOptionsHtml() {
-    const { byKey, total } = pollCounts();
-    const mine = myPollVote();
-    return POLL_OPTIONS.map((opt) => {
-      const count = byKey[opt.key] || 0;
-      const pct = total ? Math.round((count / total) * 100) : 0;
-      return `<button class="poll-opt ${mine === opt.key ? 'is-mine' : ''}" type="button"
-                data-poll-vote="${opt.key}" style="--poll-color:${opt.color}"
-                aria-pressed="${mine === opt.key ? 'true' : 'false'}">
-        <span class="poll-opt-bar" style="width:${pct}%"></span>
-        <span class="poll-opt-label">${esc(opt.label)}</span>
-        <span class="poll-opt-pct">${pct}%</span>
-      </button>`;
-    }).join('');
-  }
-
-  function pollMetaText() {
-    const { total } = pollCounts();
-    return `${total} ${plural(total, 'голос', 'голоса', 'голосов')}`;
-  }
-
-  function homePollHtml() {
-    if (!state.pollLoaded || !state.pollEnabled) return '';
-    const mine = myPollVote();
-    return `<section class="poll-card" data-poll-slot="full">
-      <div class="poll-head">
-        <span class="poll-badge"><i data-lucide="vote"></i>Опрос</span>
-        <span class="poll-total">${pollMetaText()}</span>
-      </div>
-      <h3 class="poll-question">${esc(POLL_QUESTION)}</h3>
-      <div class="poll-options">${pollOptionsHtml()}</div>
-      <p class="poll-foot">${mine ? 'Ваш голос учтён — можно переголосовать в любой момент.' : 'Один голос на игрока, переголосовать можно в любой момент.'}</p>
-    </section>`;
-  }
-
-  function chatPollHtml() {
-    if (!state.pollLoaded || !state.pollEnabled) return '';
-    return `<details class="chat-poll" data-poll-slot="compact">
-      <summary class="chat-poll-summary">
-        <i data-lucide="vote" class="chat-poll-icon"></i>
-        <span class="chat-poll-title">Опрос: видео-кружочки?</span>
-        <span class="chat-poll-meta">${pollMetaText()}</span>
-        <i data-lucide="chevron-down" class="chat-poll-chev"></i>
-      </summary>
-      <div class="chat-poll-body">
-        <p class="poll-question">${esc(POLL_QUESTION)}</p>
-        <div class="poll-options">${pollOptionsHtml()}</div>
-      </div>
-    </details>`;
-  }
-
-  // Перерисовывает все плейсхолдеры опроса, не трогая ленту чата и поле ввода.
-  function paintPoll() {
-    $$('[data-poll-slot]').forEach((el) => {
-      const mode = el.dataset.pollSlot;
-      const wasOpen = el.tagName === 'DETAILS' && el.open;
-      const wrap = document.createElement('div');
-      wrap.innerHTML = mode === 'compact' ? chatPollHtml() : homePollHtml();
-      const fresh = wrap.firstElementChild;
-      if (!fresh) {
-        el.remove();
-        return;
-      }
-      if (wasOpen && fresh.tagName === 'DETAILS') fresh.open = true;
-      el.replaceWith(fresh);
-    });
-    icons();
-  }
-
-  async function votePoll(key) {
-    if (!POLL_OPTIONS.some((o) => o.key === key)) return;
-    const nick = String(state.nick || '').trim();
-    if (!nick) {
-      toast('Войдите в аккаунт, чтобы проголосовать', 'error');
-      return;
-    }
-    if (!state.pollLoaded || !state.pollEnabled) return;
-    const id = nick.toLowerCase();
-    if (DEMO) {
-      const row = (state.pollVotes || []).find((v) => String(v.voter_nick) === id);
-      if (row) row.option_key = key;
-      else state.pollVotes.push({ voter_nick: id, option_key: key });
-      paintPoll();
-      toast('Голос учтён', 'success');
-      return;
-    }
-    const { error } = await sb
-      .from('poll_votes')
-      .upsert({ voter_nick: id, option_key: key, updated_at: new Date().toISOString() }, { onConflict: 'voter_nick' });
-    if (error) {
-      toast(`Не удалось сохранить голос: ${error.message}`, 'error', 6200);
-      return;
-    }
-    const row = (state.pollVotes || []).find((v) => String(v.voter_nick) === id);
-    if (row) row.option_key = key;
-    else state.pollVotes.push({ voter_nick: id, option_key: key });
-    paintPoll();
-    toast('Голос учтён', 'success');
-  }
-
-  async function setPollEnabled(enabled) {
-    if (DEMO) {
-      state.pollEnabled = !!enabled;
-      paintPoll();
-      return true;
-    }
-    const { error } = await sb
-      .from('poll_settings')
-      .upsert({ id: 1, enabled: !!enabled, updated_at: new Date().toISOString() }, { onConflict: 'id' });
-    if (error) {
-      toast(`Не удалось переключить опрос: ${error.message}`, 'error', 6200);
-      return false;
-    }
-    state.pollEnabled = !!enabled;
-    paintPoll();
-    return true;
-  }
-
-  async function resetPollVotes() {
-    if (!window.confirm('Сбросить все голоса опроса?')) return false;
-    if (DEMO) {
-      state.pollVotes = [];
-      paintPoll();
-      return true;
-    }
-    const { error } = await sb.from('poll_votes').delete().neq('voter_nick', '');
-    if (error) {
-      toast(`Не удалось сбросить голоса: ${error.message}`, 'error', 6200);
-      return false;
-    }
-    state.pollVotes = [];
-    paintPoll();
-    return true;
-  }
-
-  function pollAdminBody() {
-    if (!state.pollLoaded) {
-      return `
-        <div class="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-amber-100/80">
-          Выполните SQL-блок опроса из <code>schema.sql</code> в Supabase, чтобы включить голосование.
-        </div>`;
-    }
-    const { total } = pollCounts();
-    return `
-      <div class="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
-        <p class="text-[12px] font-semibold text-slate-100">Опрос на портале</p>
-        <p class="mt-1 text-[11px] leading-relaxed text-slate-500">${esc(POLL_QUESTION)}</p>
-        <label class="poll-admin-toggle">
-          <span class="min-w-0">Показывать голосование на сайте</span>
-          <input type="checkbox" data-poll-toggle ${state.pollEnabled ? 'checked' : ''} />
-        </label>
-        <div class="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-3">
-          <span class="text-[11px] text-slate-400">Проголосовали: <b class="text-slate-200">${pollMetaText()}</b></span>
-          <button class="admin-chip danger" type="button" data-poll-reset>Сбросить голоса</button>
-        </div>
-      </div>`;
   }
 
   /* ============================================================
@@ -1051,7 +843,6 @@
     return `
       <div class="page-in space-y-4 px-4 pt-4">
         ${statusBanner()}
-        ${homePollHtml()}
         ${eventCard(ev)}
 
         <section>
@@ -1458,13 +1249,15 @@
     const photoUrls = m.media_type === 'image' ? mediaUrls(m) : [];
     const hasPhoto = photoUrls.length > 0;
     const photoOnly = hasPhoto && !sticker && !String(m.text || '').trim() && !m.reply_to_nick;
+    const circle = circleRef(m);
+    const circleOnly = !!circle && !sticker && !m.reply_to_nick;
     const bodyHtml = sticker
       ? stickerHtml(sticker)
-      : m.text
+      : m.text && !circle
         ? `<p class="whitespace-pre-wrap break-words text-[13px] leading-snug text-slate-100">${highlightMentions(m.text)}</p>`
         : '';
     return `
-      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''} ${sticker ? 'msg-sticker' : ''} ${hasPhoto ? 'msg-with-photo' : ''} ${photoOnly ? 'msg-photo-only' : ''}" data-id="${esc(m.id ?? '')}">
+      <div class="msg ${mine ? 'msg-mine ml-auto' : 'msg-other'} ${important ? 'msg-important' : ''} ${grouped ? 'msg-grouped' : ''} ${sticker ? 'msg-sticker' : ''} ${hasPhoto ? 'msg-with-photo' : ''} ${photoOnly ? 'msg-photo-only' : ''} ${circleOnly ? 'msg-circle-only' : ''}" data-id="${esc(m.id ?? '')}">
         <span class="msg-swipe-hint" aria-hidden="true"><i data-lucide="reply"></i></span>
         <div class="msg-head flex items-center gap-1.5 ${grouped ? 'is-grouped' : ''}">
           ${grouped ? '' : `<button class="msg-avatar" type="button" data-profile="${esc(m.nick || '')}" aria-label="Профиль ${esc(m.nick || 'Гость')}">${avatarOf(author, 'sm')}</button>`}
@@ -1497,6 +1290,8 @@
     // Сначала файлы из бакета: после удаления строки ссылки на них потеряются.
     if (target) {
       for (const mediaUrl of mediaUrls(target)) await deleteStorageFileByUrl(mediaUrl);
+      const circle = circleRef(target);
+      if (circle && circle.url) await deleteStorageFileByUrl(circle.url);
     }
     // PostgREST при RLS-блокировке отвечает 200 и не трогает строки,
     // поэтому просим вернуть удалённые строки и проверяем их количество.
@@ -1535,6 +1330,11 @@
     const sticker = parseSticker(raw);
     if (sticker) {
       copyText(sticker.label);
+      return;
+    }
+    const circle = circleRef(m);
+    if (circle && circle.url) {
+      copyText(circle.url);
       return;
     }
     if (raw) {
@@ -1631,7 +1431,7 @@
       }
       if (target.closest('#msg-menu')) return;
       // Кнопки, ссылки, картинки и плееры работают как раньше; меню при этом закрываем.
-      if (target.closest('button, a, img, audio, .msg-quote, .voice, [data-lightbox]')) {
+      if (target.closest('button, a, img, audio, .msg-quote, .voice, .msg-circle, [data-lightbox]')) {
         closeMsgMenu();
         return;
       }
@@ -1723,7 +1523,6 @@
           </p>
         </div>
 
-        ${chatPollHtml()}
 
         <div class="chat-feed">
           <div id="chat-scroll" class="chat-scroll thin-scroll mt-3 space-y-2 overflow-y-auto pr-0.5"></div>
@@ -1770,6 +1569,9 @@
             </button>
             <button class="composer-icon" type="button" data-chat-attach aria-label="Прикрепить картинку" title="Картинка" ${muted ? 'disabled' : ''}>
               <i data-lucide="paperclip"></i>
+            </button>
+            <button class="composer-icon" type="button" data-chat-circle aria-label="Видеосообщение (кружок)" title="Кружок" ${muted ? 'disabled' : ''}>
+              <i data-lucide="video"></i>
             </button>
             <textarea id="chat-input" class="chat-input" rows="1"
                       placeholder="${muted ? 'Отправка сообщений заблокирована' : 'Сообщение...'}"
@@ -1881,6 +1683,7 @@
       : emptyState('Сообщений пока нет. Напишите первым!', 'messages-square');
     icons();
     bindChatImages();
+    bindCirclePlayers();
     updateScrollDown();
   }
 
@@ -1901,6 +1704,7 @@
   /* ---------- Ответ на конкретное сообщение ---------- */
   function replySnippet(m) {
     const text = String((m && m.text) || '').trim().replace(/\s+/g, ' ');
+    if (m && circleRef(m)) return 'Видеосообщение';
     if (text) return text.slice(0, 120);
     if (m && m.media_type === 'audio') return 'Голосовое сообщение';
     if (m && m.media_type === 'image') return 'Фотография';
@@ -2080,6 +1884,7 @@
     box.insertAdjacentHTML('beforeend', messageEl(m, prev));
     icons();
     bindChatImages();
+    bindCirclePlayers();
     scrollChat();
     markChatRead();
     updateScrollDown();
@@ -2392,7 +2197,9 @@
   }
 
   function mediaHtml(m) {
-    if (!m || !m.media_url) return '';
+    if (!m) return '';
+    if (circleRef(m)) return circleHtml(m);
+    if (!m.media_url) return '';
     const url = esc(m.media_url);
     if (m.media_type === 'image') {
       const urls = mediaUrls(m);
@@ -2693,6 +2500,8 @@
           : type.includes('gif')
             ? 'gif'
             : 'jpg';
+    } else if (kind === 'circle') {
+      ext = type.includes('mp4') ? 'mp4' : 'webm';
     } else if (type.includes('mp4')) {
       ext = 'm4a';
     } else if (type.includes('ogg')) {
@@ -2779,7 +2588,7 @@
     sendChatPush(urls.length > 1 ? `📷 Фотографии (${urls.length})` : '📷 Фотография');
   }
 
-  async function sendMediaMessage(text, blob, kind) {
+  async function sendMediaMessage(text, blob, kind, duration) {
     const pen = myPenalty(['mute', 'ban']);
     if (pen) {
       toast(`Чат заблокирован до ${penaltyUntil(pen)}: ${pen.reason || 'без причины'}`, 'error', 3600);
@@ -2787,7 +2596,11 @@
     }
     const body = String(text || '').trim().slice(0, 600);
     const nick = state.nick || 'Гость';
-    toast(kind === 'audio' ? 'Отправляем голосовое…' : 'Загружаем картинку…', 'info', 2200);
+    toast(
+      kind === 'audio' ? 'Отправляем голосовое…' : kind === 'circle' ? 'Отправляем кружок…' : 'Загружаем картинку…',
+      'info',
+      2200
+    );
 
     let url = '';
     if (!DEMO) {
@@ -2800,13 +2613,25 @@
       }
     }
 
-    const payload = { nick, text: body, source: 'web', media_url: url || null, media_type: kind, ...replyFields() };
+    if (DEMO) url = url || URL.createObjectURL(blob);
+    // Кружок уходит текстовым маркером: база разрешает только image/audio в media_type.
+    const payload =
+      kind === 'circle'
+        ? {
+            nick,
+            text: url ? `[circle:${url}|${Math.max(1, Math.round(Number(duration) || 0))}]` : '',
+            source: 'web',
+            media_url: null,
+            media_type: null,
+            ...replyFields(),
+          }
+        : { nick, text: body, source: 'web', media_url: url || null, media_type: kind, ...replyFields() };
 
     if (DEMO) {
       const m = {
         id: `local-${Date.now()}`,
         ...payload,
-        media_url: URL.createObjectURL(blob),
+        media_url: kind === 'circle' ? null : url || URL.createObjectURL(blob),
         created_at: new Date().toISOString(),
       };
       state.messages.push(m);
@@ -2826,7 +2651,9 @@
       state.messages.push(data);
       appendMessage(data);
     }
-    sendChatPush(kind === 'audio' ? '🎤 Голосовое сообщение' : '📷 Фотография');
+    sendChatPush(
+      kind === 'audio' ? '🎤 Голосовое сообщение' : kind === 'circle' ? '🎬 Видеосообщение' : '📷 Фотография'
+    );
   }
 
   /* ---------- Запись голосового сообщения ---------- */
@@ -2943,6 +2770,392 @@
       return;
     }
     await sendMediaMessage('', blob, 'audio');
+  }
+
+  /* ---------- Видеосообщения «кружочки» ---------- */
+  const CIRCLE_MAX_SECONDS = 20;
+  const CIRCLE_SIZE = 480;
+  const CIRCLE_TTL_MS = 24 * 60 * 60 * 1000;
+  const CIRCLE_PURGE_KEY = 'nl_circle_purge_at';
+  const CIRCLE_PURGE_EVERY = 10 * 60 * 1000;
+  const CIRCLE_RING_LEN = 289;
+  let circleRec = null;
+  let circlePurgeTimer = 0;
+  let circleObserver = null;
+
+  // Кружок живёт в тексте сообщения: [circle:<url>]. База разрешает в media_type
+  // только image/audio, поэтому маркер избавляет от миграции схемы.
+  function circleRef(m) {
+    const raw = String((m && m.text) || '').trim();
+    if (raw === '[circle-expired]') return { expired: true, url: '', duration: 0 };
+    const match = raw.match(/^\[circle:(\S+?)(?:\|([\d.]+))?\]$/i);
+    return match ? { expired: false, url: match[1], duration: Number(match[2]) || 0 } : null;
+  }
+
+  function circleExpiredHtml() {
+    return '<span class="circle-expired"><i data-lucide="video-off"></i>Видеосообщение истекло</span>';
+  }
+
+  // Кружок старше 24 часов прячем сразу, даже если файл ещё не удалён из Storage.
+  function circleHtml(m) {
+    const ref = circleRef(m);
+    if (!ref) return '';
+    const posted = new Date(m.created_at || 0).getTime();
+    if (ref.expired || !ref.url || !posted || Date.now() - posted >= CIRCLE_TTL_MS) return circleExpiredHtml();
+    const url = esc(ref.url);
+    return `
+      <div class="msg-circle" data-circle data-src="${url}" data-duration="${ref.duration || 0}" role="button" tabindex="0" aria-label="Видеосообщение — включить звук">
+        <video class="circle-video" src="${url}" playsinline muted loop preload="metadata"></video>
+        <span class="circle-ring" aria-hidden="true">
+          <svg viewBox="0 0 100 100">
+            <circle class="circle-ring-track" cx="50" cy="50" r="46"></circle>
+            <circle class="circle-ring-bar" cx="50" cy="50" r="46"></circle>
+          </svg>
+        </span>
+        <span class="circle-time" data-circle-time>0:00</span>
+        <span class="circle-sound" data-circle-sound><i data-lucide="volume-x"></i></span>
+      </div>`;
+  }
+
+  function circleVideoOf(wrap) {
+    return wrap ? $('video.circle-video', wrap) : null;
+  }
+
+  function paintCircle(wrap) {
+    if (!wrap) return;
+    const v = circleVideoOf(wrap);
+    if (!v) return;
+    const stored = Number(wrap.dataset.duration || 0);
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : stored;
+    const ratio = dur ? Math.max(0, Math.min(1, (v.currentTime || 0) / dur)) : 0;
+    wrap.style.setProperty('--circle-dash', String(CIRCLE_RING_LEN - CIRCLE_RING_LEN * ratio));
+    const t = wrap.querySelector('[data-circle-time]');
+    if (t) t.textContent = voiceClock(v.currentTime || 0);
+  }
+
+  function paintCircleSound(wrap, on) {
+    if (!wrap) return;
+    wrap.classList.toggle('sound-on', !!on);
+    const badge = wrap.querySelector('[data-circle-sound]');
+    if (badge) {
+      badge.innerHTML = `<i data-lucide="${on ? 'volume-2' : 'volume-x'}"></i>`;
+      icons();
+    }
+  }
+
+  // Тап: включаем звук и кольцо прогресса. Повторный тап — снова без звука.
+  function toggleCircleSound(wrap) {
+    const v = circleVideoOf(wrap);
+    if (!v) return;
+    if (!v.muted) {
+      v.muted = true;
+      paintCircleSound(wrap, false);
+      paintCircle(wrap);
+      return;
+    }
+    $$('#chat-scroll [data-circle]').forEach((other) => {
+      if (other === wrap) return;
+      const otherVideo = circleVideoOf(other);
+      if (otherVideo) otherVideo.muted = true;
+      paintCircleSound(other, false);
+    });
+    v.muted = false;
+    v.loop = true;
+    v.currentTime = 0;
+    paintCircleSound(wrap, true);
+    paintCircle(wrap);
+    v.play().catch(() => {
+      toast('Не удалось включить звук — нажмите ещё раз', 'error', 2600);
+    });
+  }
+
+  // Играем только те кружки, что видны в ленте, и без звука.
+  function bindCirclePlayers() {
+    if (circleObserver) {
+      circleObserver.disconnect();
+      circleObserver = null;
+    }
+    const wraps = $$('#chat-scroll [data-circle]');
+    if (!wraps.length) return;
+    wraps.forEach((wrap) => {
+      if (wrap.dataset.circleBound) return;
+      wrap.dataset.circleBound = '1';
+      const v = circleVideoOf(wrap);
+      if (!v) return;
+      v.addEventListener('timeupdate', () => paintCircle(wrap));
+      v.addEventListener('loadedmetadata', () => paintCircle(wrap));
+    });
+    if (!('IntersectionObserver' in window)) {
+      wraps.forEach((wrap) => {
+        const v = circleVideoOf(wrap);
+        if (v) v.play().catch(() => {});
+      });
+      return;
+    }
+    circleObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          const v = circleVideoOf(entry.target);
+          if (!v) return;
+          if (entry.isIntersecting) v.play().catch(() => {});
+          else v.pause();
+        });
+      },
+      { threshold: 0.2 }
+    );
+    wraps.forEach((wrap) => circleObserver.observe(wrap));
+  }
+
+  // Удаляем видеофайл через 24 часа и оставляем компактную заглушку.
+  async function purgeExpiredCircles(force) {
+    if (DEMO || !sb) return 0;
+    if (!force) {
+      const last = Number(localStorage.getItem(CIRCLE_PURGE_KEY) || 0);
+      if (last && Date.now() - last < CIRCLE_PURGE_EVERY) return 0;
+    }
+    localStorage.setItem(CIRCLE_PURGE_KEY, String(Date.now()));
+    const cutoff = new Date(Date.now() - CIRCLE_TTL_MS).toISOString();
+    const { data, error } = await sb
+      .from('messages')
+      .select('id, text, created_at')
+      .like('text', '[circle:%')
+      .lt('created_at', cutoff)
+      .limit(200);
+    if (error) {
+      console.warn('[circle purge]', error.message);
+      return 0;
+    }
+    if (!data || !data.length) return 0;
+
+    const ids = [];
+    for (const m of data) {
+      const ref = circleRef(m);
+      if (ref && ref.url) await deleteStorageFileByUrl(ref.url);
+      ids.push(m.id);
+    }
+    const { data: upd, error: updErr } = await sb
+      .from('messages')
+      .update({ text: '[circle-expired]' })
+      .in('id', ids)
+      .select('id');
+    if (updErr || !upd || !upd.length) {
+      // Нет политики UPDATE — убираем строку целиком, чтобы не осталось битой ссылки.
+      const { error: delErr } = await sb.from('messages').delete().in('id', ids);
+      if (delErr) console.warn('[circle purge delete]', delErr.message);
+      else state.messages = (state.messages || []).filter((m) => !ids.some((id) => String(id) === String(m.id)));
+    }
+    state.messages.forEach((m) => {
+      if (!ids.some((id) => String(id) === String(m.id))) return;
+      m.text = '[circle-expired]';
+    });
+    if (state.tab === 'chat') render();
+    console.info(`[circle purge] истекло видеосообщений: ${ids.length}`);
+    return ids.length;
+  }
+
+  /* ---------- Запись кружочка ---------- */
+  function circleMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const list = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4'];
+    for (const type of list) {
+      try {
+        if (MediaRecorder.isTypeSupported(type)) return type;
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    return '';
+  }
+
+  function ensureCircleUi() {
+    let box = $('#circle-rec');
+    if (box) return box;
+    box = document.createElement('div');
+    box.id = 'circle-rec';
+    box.className = 'circle-rec';
+    box.hidden = true;
+    box.innerHTML = `
+      <div class="circle-rec-card">
+        <div class="circle-rec-frame">
+          <video id="circle-preview" playsinline muted autoplay></video>
+          <span class="circle-rec-timer" id="circle-rec-time">0:00</span>
+        </div>
+        <p class="circle-rec-hint">До 20 секунд. В ленте кружок играет без звука — звук включается тапом.</p>
+        <div class="circle-rec-actions">
+          <button class="circle-rec-btn" type="button" id="circle-cancel"><i data-lucide="x"></i>Отмена</button>
+          <button class="circle-rec-btn send" type="button" id="circle-send"><i data-lucide="send-horizontal"></i>Отправить</button>
+        </div>
+      </div>`;
+    // Оверлей живёт вне #view, поэтому кнопки слушаем на нём самом.
+    box.addEventListener('click', (e) => {
+      if (e.target.closest('#circle-cancel')) finishCircle(false);
+      else if (e.target.closest('#circle-send')) finishCircle(true);
+    });
+    document.body.appendChild(box);
+    icons();
+    return box;
+  }
+
+  function setCircleUi(on) {
+    const box = ensureCircleUi();
+    box.hidden = !on;
+    document.body.classList.toggle('circle-rec-open', !!on);
+    const t = $('#circle-rec-time');
+    if (t) t.textContent = '0:00';
+    if (on) icons();
+  }
+
+  function stopCircleStreams(r) {
+    if (!r) return;
+    if (r.raf) cancelAnimationFrame(r.raf);
+    r.raf = 0;
+    if (r.timer) {
+      clearInterval(r.timer);
+      r.timer = 0;
+    }
+    if (r.stream) r.stream.getTracks().forEach((t) => t.stop());
+    const preview = $('#circle-preview');
+    if (preview) preview.srcObject = null;
+  }
+
+  function finishCircle(send, quiet) {
+    const r = circleRec;
+    if (!r || r.done) return;
+    r.done = true;
+    r.cancelled = !send;
+    circleRec = null;
+    stopCircleStreams(r);
+    setCircleUi(false);
+    try {
+      if (r.recorder && r.recorder.state !== 'inactive') r.recorder.stop();
+    } catch (e) {
+      /* ignore */
+    }
+    if (!send && !quiet) toast('Запись отменена', 'info', 2000);
+  }
+
+  async function finishCircleUpload(r) {
+    if (!r || r.cancelled) return;
+    const type = (r.recorder && r.recorder.mimeType) || 'video/webm';
+    const blob = new Blob(r.chunks, { type });
+    if (!blob.size) {
+      toast('Запись пустая', 'error');
+      return;
+    }
+    if (blob.size > 2.5 * 1024 * 1024) console.warn('[circle size]', Math.round(blob.size / 1024), 'КБ');
+    const seconds = Math.max(1, Math.min(CIRCLE_MAX_SECONDS, Math.round((Date.now() - r.started) / 1000)));
+    await sendMediaMessage('', blob, 'circle', seconds);
+  }
+
+  async function startCircleRecording() {
+    if (circleRec) return;
+    const pen = myPenalty(['mute', 'ban']);
+    if (pen) {
+      toast(`Чат заблокирован до ${penaltyUntil(pen)}: ${pen.reason || 'без причины'}`, 'error', 3600);
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast('Браузер не поддерживает запись видео', 'error');
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: {
+          facingMode: 'user',
+          width: { ideal: CIRCLE_SIZE },
+          height: { ideal: CIRCLE_SIZE },
+          frameRate: { ideal: 24, max: 30 },
+        },
+      });
+    } catch (err) {
+      console.error('[circle camera]', err);
+      toast('Нет доступа к камере или микрофону', 'error');
+      return;
+    }
+
+    const box = ensureCircleUi();
+    const preview = $('#circle-preview', box);
+    if (preview) {
+      preview.srcObject = stream;
+      preview.play().catch(() => {});
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = CIRCLE_SIZE;
+    canvas.height = CIRCLE_SIZE;
+    const ctx = canvas.getContext('2d');
+    const source = document.createElement('video');
+    source.muted = true;
+    source.playsInline = true;
+    source.srcObject = stream;
+    try {
+      await source.play();
+    } catch (e) {
+      /* первый кадр подтянется в цикле отрисовки */
+    }
+
+    const r = {
+      stream,
+      recorder: null,
+      chunks: [],
+      started: Date.now(),
+      raf: 0,
+      timer: 0,
+      cancelled: false,
+      done: false,
+    };
+    circleRec = r;
+
+    // Квадрат 480x480 по центру кадра, зеркально, как у фронтальной камеры.
+    const draw = () => {
+      if (circleRec !== r) return;
+      const vw = source.videoWidth || CIRCLE_SIZE;
+      const vh = source.videoHeight || CIRCLE_SIZE;
+      const side = Math.min(vw, vh) || CIRCLE_SIZE;
+      ctx.save();
+      ctx.translate(CIRCLE_SIZE, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(source, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, CIRCLE_SIZE, CIRCLE_SIZE);
+      ctx.restore();
+      r.raf = requestAnimationFrame(draw);
+    };
+    draw();
+
+    const canvasStream = canvas.captureStream(12);
+    const mixed = new MediaStream();
+    canvasStream.getVideoTracks().forEach((t) => mixed.addTrack(t));
+    stream.getAudioTracks().forEach((t) => mixed.addTrack(t));
+
+    const mime = circleMime();
+    const opts = { videoBitsPerSecond: 550000, audioBitsPerSecond: 64000 };
+    try {
+      r.recorder = mime
+        ? new MediaRecorder(mixed, { ...opts, mimeType: mime })
+        : new MediaRecorder(mixed, opts);
+    } catch (err) {
+      console.error('[circle recorder]', err);
+      stopCircleStreams(r);
+      circleRec = null;
+      setCircleUi(false);
+      toast('Не удалось начать запись видео', 'error');
+      return;
+    }
+    r.recorder.addEventListener('dataavailable', (ev) => {
+      if (ev.data && ev.data.size) r.chunks.push(ev.data);
+    });
+    r.recorder.addEventListener('stop', () => finishCircleUpload(r));
+    r.recorder.start();
+
+    setCircleUi(true);
+    r.timer = setInterval(() => {
+      if (circleRec !== r) return;
+      const sec = Math.floor((Date.now() - r.started) / 1000);
+      const el = $('#circle-rec-time');
+      if (el) el.textContent = `0:${String(Math.min(sec, CIRCLE_MAX_SECONDS)).padStart(2, '0')}`;
+      if (sec >= CIRCLE_MAX_SECONDS) finishCircle(true);
+    }, 200);
   }
 
   function subscribeChat() {
@@ -3847,7 +4060,6 @@
     ['punishments', 'Наказания'],
     ['members', 'Состав'],
     ['shop', 'Магазин'],
-    ['poll', 'Опрос'],
     ['stickers', 'Стикеры'],
     ['guides', 'Гайды'],
     ['rules', 'Правила'],
@@ -3861,7 +4073,7 @@
   function sectionAllowed(key) {
     if (key === 'chat') return canCap('chatmod');
     if (key === 'dev') return can('dev');
-    if (key === 'shop' || key === 'poll' || key === 'stickers') return can('members') || can('dev');
+    if (key === 'shop' || key === 'stickers') return can('members') || can('dev');
     return can(key);
   }
 
@@ -4539,7 +4751,13 @@
               <p class="truncate text-[12px] font-semibold text-slate-100">${esc(m.nick || 'Гость')}
                 <span class="text-[10px] font-normal text-slate-500">${esc(timeHM(m.created_at))}</span>
               </p>
-              <p class="truncate text-[10.5px] text-slate-500">${esc(m.text)}</p>
+              <p class="truncate text-[10.5px] text-slate-500">${esc(
+                circleRef(m)
+                  ? circleRef(m).expired
+                    ? 'Видеосообщение истекло'
+                    : 'Видеосообщение'
+                  : m.text
+              )}</p>
             </div>
             <button class="icon-btn danger" type="button" title="Удалить" data-msg-del="${esc(String(m.id ?? ''))}">
               <i data-lucide="trash-2"></i>
@@ -4613,7 +4831,6 @@
     else if (state.adminSection === 'members') body = membersAdminBody();
     else if (state.adminSection === 'chat') body = chatAdminBody();
     else if (state.adminSection === 'shop') body = shopAdminBody();
-    else if (state.adminSection === 'poll') body = pollAdminBody();
     else if (state.adminSection === 'stickers') body = stickersAdminBody();
     else if (state.adminSection === 'dev') body = devAdminBody();
     else body = `${adminRows(state.adminSection)}${adminForm(state.adminSection)}`;
@@ -4784,22 +5001,6 @@
         if (await saveShopItem(b.dataset.shopSave)) renderAdminBody(body);
       })
     );
-
-    const pollToggle = $('[data-poll-toggle]', body);
-    if (pollToggle) {
-      pollToggle.addEventListener('change', async () => {
-        const ok = await setPollEnabled(pollToggle.checked);
-        toast(ok ? (pollToggle.checked ? 'Голосование показано' : 'Голосование скрыто') : 'Не удалось переключить опрос',
-          ok ? 'success' : 'error');
-        renderAdminBody(body);
-      });
-    }
-    $('[data-poll-reset]', body)?.addEventListener('click', async () => {
-      if (await resetPollVotes()) {
-        toast('Голоса сброшены', 'success');
-        renderAdminBody(body);
-      }
-    });
 
     const stickerForm = $('#sticker-pack-form', body);
     if (stickerForm) {
@@ -5204,9 +5405,9 @@
         openProfile(profileEl.dataset.profile);
         return;
       }
-      const pollVote = e.target.closest('[data-poll-vote]');
-      if (pollVote) {
-        votePoll(pollVote.dataset.pollVote);
+      const circleEl = e.target.closest('[data-circle]');
+      if (circleEl) {
+        toggleCircleSound(circleEl);
         return;
       }
       const shopBuy = e.target.closest('[data-buy-tag]');
@@ -5460,6 +5661,10 @@
         startRecording();
         return;
       }
+      if (e.target.closest('[data-chat-circle]')) {
+        startCircleRecording();
+        return;
+      }
       const removeShot = e.target.closest('[data-preview-remove]');
       if (removeShot) {
         removePendingImage(Number(removeShot.dataset.previewRemove));
@@ -5553,6 +5758,12 @@
       if (e.target.closest('#lightbox-close') || e.target.id === 'lightbox') closeLightbox();
     });
     document.addEventListener('keydown', (e) => {
+      const circleKey = e.target.closest && e.target.closest('[data-circle]');
+      if (circleKey && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        toggleCircleSound(circleKey);
+        return;
+      }
       const lb = $('#lightbox');
       if (lb && lb.classList.contains('open') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
@@ -5572,6 +5783,7 @@
       hideMentions();
       closeLightbox();
       if (recording) cancelRecording();
+      if (circleRec) finishCircle(false);
     });
   }
 
@@ -6343,6 +6555,11 @@
     initOneSignal();
     resumeAt = Date.now();
     purgeOldMedia().catch((err) => console.warn('[chat media purge]', err));
+    purgeExpiredCircles().catch((err) => console.warn('[circle purge]', err));
+    if (circlePurgeTimer) clearInterval(circlePurgeTimer);
+    circlePurgeTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') purgeExpiredCircles();
+    }, CIRCLE_PURGE_EVERY);
     refreshUnread();
     persistUi();
     if (state.authed && /^#chat$/.test(location.hash)) switchTab('chat');
