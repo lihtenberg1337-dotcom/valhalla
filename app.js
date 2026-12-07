@@ -70,6 +70,9 @@
     loading: true,
     dbError: '',
     unread: 0,
+    onlineNicks: new Set(),
+    presenceChannel: null,
+    onlineTimer: 0,
     notifTimer: null,
   };
 
@@ -1090,12 +1093,48 @@
   /* ============================================================
    * 7. Вкладка «Клан»
    * ============================================================ */
+  // Порядок секций — как иерархия ролей в Discord.
+  const MEMBER_ROLE_GROUPS = [
+    { key: 'devs', title: 'Разрабы', match: /разраб|dev/i },
+    { key: 'leaders', title: 'Лидеры', match: /глав|лидер|lead|owner/i },
+    { key: 'elders', title: 'Старейшины', match: /старейшин|elder/i },
+    { key: 'officers', title: 'Офицеры', match: /офицер|officer/i },
+    { key: 'members', title: 'Участники', match: /участник|боец|бойц|member/i },
+    { key: 'recruits', title: 'Новички', match: /нов|recruit|trial|кандидат/i },
+    { key: 'guests', title: 'Гости', match: /гост|guest/i },
+  ];
+
+  function memberGroup(m) {
+    const role = String((m && m.role) || '');
+    return MEMBER_ROLE_GROUPS.find((g) => g.match.test(role)) || MEMBER_ROLE_GROUPS[3];
+  }
+
+  // Онлайн: присутствие в Realtime + свежая активность за последние 3 минуты.
+  function isNickOnline(nick) {
+    const n = String(nick || '').trim().toLowerCase();
+    if (!n) return false;
+    if (n === String(state.nick || '').trim().toLowerCase()) return true;
+    if (state.onlineNicks && state.onlineNicks.has(n)) return true;
+    const cutoff = Date.now() - 3 * 60 * 1000;
+    return (state.messages || []).some(
+      (m) => String(m.nick || '').toLowerCase() === n && new Date(m.created_at || 0).getTime() > cutoff
+    );
+  }
+
+  function presenceDot(m) {
+    const on = isNickOnline(m && m.nick);
+    return `<span class="presence-dot ${on ? 'online' : 'offline'}" aria-label="${on ? 'Онлайн' : 'Оффлайн'}" title="${
+      on ? 'Онлайн' : 'Оффлайн'
+    }"></span>`;
+  }
+
   function memberRow(m) {
     const nick = String(m.nick || '');
+    const online = isNickOnline(nick);
     return `
-      <li class="member-row">
+      <li class="member-row ${online ? 'is-online' : 'offline'}">
         <button class="member-open" type="button" data-profile="${esc(nick)}" aria-label="Профиль ${esc(nick)}">
-          ${avatarOf(m)}
+          <span class="member-avatar">${avatarOf(m)}${presenceDot(m)}</span>
         </button>
         <div class="flex min-w-0 flex-1 items-center gap-1.5">
           <button class="member-name" type="button" data-profile="${esc(nick)}">
@@ -1117,7 +1156,36 @@
     if (!rows.length) {
       return emptyState(q ? 'Никого не нашли по запросу' : 'Состав пока пуст', 'users');
     }
-    return `<ul class="space-y-1.5">${rows.map(memberRow).join('')}</ul>`;
+    // Внутри роли сначала онлайн, затем по нику.
+    rows.sort((a, b) => {
+      const diff = Number(isNickOnline(b.nick)) - Number(isNickOnline(a.nick));
+      if (diff) return diff;
+      return String(a.nick || '').localeCompare(String(b.nick || ''), 'ru');
+    });
+    const groups = new Map();
+    rows.forEach((m) => {
+      const g = memberGroup(m);
+      if (!groups.has(g.key)) groups.set(g.key, { title: g.title, items: [] });
+      groups.get(g.key).items.push(m);
+    });
+    return MEMBER_ROLE_GROUPS.filter((g) => groups.has(g.key))
+      .map((g) => {
+        const group = groups.get(g.key);
+        return `
+        <section class="member-group">
+          <h3 class="member-group-title">${esc(group.title)} <span class="member-group-count">— ${group.items.length}</span></h3>
+          <ul class="space-y-1.5">${group.items.map(memberRow).join('')}</ul>
+        </section>`;
+      })
+      .join('');
+  }
+
+  function refreshMemberPresence() {
+    if (state.tab !== 'clan' || state.clanTab !== 'members') return;
+    const box = $('#members-list');
+    if (!box) return;
+    box.innerHTML = membersList();
+    icons();
   }
 
   function cwGroup(type, title, hint, iconName, accent) {
@@ -3702,7 +3770,8 @@
     const dead = (ch) => !ch || ch.state === 'closed' || ch.state === 'errored' || ch.state === 'leaving';
     const chatDown = dead(state.channel);
     const epochDown = dead(state.epochChannel);
-    if (!chatDown && !epochDown) return;
+    const presenceDown = dead(state.presenceChannel);
+    if (!chatDown && !epochDown && !presenceDown) return;
     try {
       if (typeof sb.realtime?.connect === 'function') sb.realtime.connect();
     } catch (e) {
@@ -3721,6 +3790,13 @@
       }
       state.epochChannel = null;
       subscribeAuthEpoch();
+    }
+    if (presenceDown) {
+      if (state.presenceChannel) {
+        try { state.presenceChannel.unsubscribe(); } catch (e) { /* ignore */ }
+      }
+      state.presenceChannel = null;
+      subscribePresence();
     }
   }
 
@@ -4137,16 +4213,59 @@
   function updateOnline() {
     const el = $('#online-count');
     if (!el) return;
-    const cutoff = Date.now() - 30 * 60e3;
-    const nicks = new Set(
-      (state.messages || [])
-        .filter((m) => new Date(m.created_at || 0).getTime() > cutoff)
-        .map((m) => String(m.nick || '').toLowerCase())
-        .filter(Boolean)
-    );
+    const cutoff = Date.now() - 3 * 60e3;
+    const nicks = new Set(state.onlineNicks || []);
+    (state.messages || []).forEach((m) => {
+      const t = new Date(m.created_at || 0).getTime();
+      const nick = String(m.nick || '').trim().toLowerCase();
+      if (t > cutoff && nick) nicks.add(nick);
+    });
     if (state.nick) nicks.add(state.nick.toLowerCase());
-    const n = Math.max(1, nicks.size);
+    const n = nicks.size;
     el.textContent = `${n} ${plural(n, 'онлайн', 'онлайн', 'онлайн')}`;
+  }
+
+  /* ---------- Живое присутствие (Supabase Realtime Presence) ---------- */
+  function applyPresence(ch) {
+    const stateMap = (ch && ch.presenceState && ch.presenceState()) || {};
+    const nicks = new Set();
+    Object.values(stateMap).forEach((list) => {
+      (list || []).forEach((p) => {
+        const nick = String((p && p.nick) || '').trim().toLowerCase();
+        if (nick) nicks.add(nick);
+      });
+    });
+    state.onlineNicks = nicks;
+    updateOnline();
+    refreshMemberPresence();
+  }
+
+  function subscribePresence() {
+    if (DEMO || !sb || state.presenceChannel) return;
+    const me = state.nick || 'guest';
+    const key = `${me.toLowerCase()}-${Math.random().toString(36).slice(2, 8)}`;
+    const ch = sb.channel('portal-presence', { config: { presence: { key } } });
+    state.presenceChannel = ch;
+    ch.on('presence', { event: 'sync' }, () => applyPresence(ch))
+      .on('presence', { event: 'join' }, () => applyPresence(ch))
+      .on('presence', { event: 'leave' }, () => applyPresence(ch))
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          ch.track({ nick: state.nick || '', at: Date.now() }).catch(() => {});
+        } else if (status === 'CHANNEL_ERROR') {
+          console.warn('[presence] канал недоступен, включите Realtime presence в Supabase');
+        }
+      });
+  }
+
+  // Раз в минуту обновляем статусы и счётчик, даже если presence молчит.
+  function startPresenceClock() {
+    if (state.onlineTimer) clearInterval(state.onlineTimer);
+    state.onlineTimer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      updateOnline();
+      refreshMemberPresence();
+    }, 60 * 1000);
   }
 
   /* ---------- Панель смайликов и стикеров ---------- */
@@ -7112,6 +7231,8 @@
     startTicker();
     subscribeChat();
     subscribeAuthEpoch();
+    subscribePresence();
+    startPresenceClock();
     registerServiceWorker();
     initOneSignal();
     resumeAt = Date.now();
