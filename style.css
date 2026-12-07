@@ -111,7 +111,7 @@ body::before {
   inset-inline: 0;
   bottom: 0;
   z-index: 40;
-  padding: 0 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px));
   pointer-events: none;
 }
 .tabbar-inner {
@@ -441,6 +441,7 @@ body::before {
   flex: 1 1 auto;
   min-height: 120px;
   height: auto;
+  padding-bottom: 14px;
   overscroll-behavior: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
@@ -1763,7 +1764,7 @@ body.lightbox-open {
   width: 100%;
   max-width: 28rem;
   margin-inline: auto;
-  padding: 16px 16px 0;
+  padding: 16px 8px 0;
   overflow: hidden;
   background: var(--bg);
   overscroll-behavior: contain;
@@ -1785,10 +1786,10 @@ body.is-chat #view {
   z-index: 3;
   flex-shrink: 0;
   /* Сплошная непрозрачная подложка от поля ввода до низа экрана */
-  margin-inline: -16px;
+  margin-inline: -8px;
   margin-bottom: 0;
-  /* снизу зарезервировано место под плавающий таб-бар */
-  padding: 8px 16px calc(76px + env(safe-area-inset-bottom, 0px));
+  /* снизу зарезервировано место под плавающий таб-бар + 8px воздуха */
+  padding: 8px 8px calc(85px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid rgba(148, 163, 184, 0.1);
   background: #090d16;
   touch-action: none;
